@@ -364,25 +364,30 @@ const bySort=(a,b)=>String(b.date).localeCompare(String(a.date))||(b.t||0)-(a.t|
 SESS.sort(bySort);
 
 /* ---------- sync: online store when available, this device otherwise ---------- */
-let mainRef=null,sessCol=null,ro=false,syncSt='local',wT=null,writing=false,dirty=false,mainLoaded=false,migrate=false;
+let mainRef=null,sessCol=null,ro=false,syncSt='local',wT=null,writing=false,dirty=false,mainLoaded=false,migrate=false,BASE=null,resync=false,denyT=0;
+const PLAYKEYS=['live','rev','by','byPid','tpl','ctpl','structs','ledger'];
+const sameV=(a,b)=>JSON.stringify(a===undefined?null:a)===JSON.stringify(b===undefined?null:b);
+const diffKeys=(a,b)=>{const k=new Set(Object.keys(a||{}).concat(Object.keys(b||{})));return [...k].filter(x=>!sameV((a||{})[x],(b||{})[x]))};
 const SYNC={local:'Salvato sul dispositivo',wait:'Collegamento…',ok:'Sincronizzato',slow:'Offline · dati locali',err:'Sync non riuscita',ro:'Sola lettura'};
 function setSync(s){syncSt=s;const el=$('#sync');if(el)el.textContent=SYNC[s]||''}
-function commit(noRender,force){if(!force&&!canEdit()){S=norm(LS.get('tv-main'));toast('Solo il banco può modificare: entra come banco nella scheda Club');render();return}S.rev=Math.max(Date.now(),(S.rev||0)+1);S.by=CID;LS.set('tv-main',S);queueWrite();if(!noRender)render()}
-function queueWrite(){if(!mainRef||ro||(FB.on&&!FB.host))return;dirty=true;clearTimeout(wT);wT=setTimeout(flush,600)}
-async function flush(){if(writing||!dirty||!mainRef)return;writing=true;dirty=false;try{await mainRef.set(clone(S))}catch(e){if(e&&e.code==='permission-denied'&&FB.on){dirty=true;setSync('err');setTimeout(flush,8000)}else if(e&&(e.code==='invalid_argument'||e.code==='permission-denied')){ro=true;setSync('ro')}else if(e&&(e.code==='unavailable'||e.code==='resource_exhausted')){dirty=true;setTimeout(flush,1500+Math.random()*1500)}}writing=false;if(dirty&&!ro)flush()}
+function commit(noRender,force){if(!force&&!canEdit()){const prev=norm(LS.get('tv-main')),bad=canPlay()?diffKeys(clone(S),prev).filter(k=>!PLAYKEYS.includes(k)):['x'];if(bad.length){S=prev;toast(canPlay()?'Questo può cambiarlo solo il banco':'Solo il banco può modificare: entra come banco nella scheda Club');render();return}if(FB.on&&!FB.host)S.byPid=P.me}S.rev=Math.max(Date.now(),(S.rev||0)+1);S.by=CID;LS.set('tv-main',S);queueWrite();if(!noRender)render()}
+function queueWrite(){if(!mainRef||ro||(FB.on&&!FB.host&&!canPlay()))return;dirty=true;clearTimeout(wT);wT=setTimeout(flush,600)}
+async function flush(){if(writing||!dirty||!mainRef)return;writing=true;dirty=false;const snap=clone(S);try{if(BASE){let ks=diffKeys(snap,BASE);if(FB.on&&!FB.host){ks=ks.filter(k=>PLAYKEYS.includes(k));if(!ks.includes('byPid'))ks.push('byPid')}['rev','by'].forEach(k=>{if(!ks.includes(k))ks.push(k)});await mainRef.update(snap,ks)}else await mainRef.set(snap);BASE=snap;resync=true}catch(e){if(e&&e.code==='permission-denied'&&FB.on){dirty=true;setSync('err');if(!FB.host&&Date.now()-denyT>60000){denyT=Date.now();toast('Modifica non salvata online: il banco deve aggiornare le regole di sicurezza su Firebase')}setTimeout(flush,8000)}else if(e&&(e.code==='invalid_argument'||e.code==='permission-denied')){ro=true;setSync('ro')}else if(e&&(e.code==='unavailable'||e.code==='resource_exhausted')){dirty=true;setTimeout(flush,1500+Math.random()*1500)}}writing=false;if(dirty&&!ro)flush()}
 function putSess(s){if(sessCol&&!ro)sessCol.doc(s.id).set(clone(s)).catch(()=>toast('Salvataggio online non riuscito: la partita resta su questo dispositivo'))}
 function canEdit(){if(FB.on)return FB.user?FB.host:!!P.wasHost;if(FB.boot&&!FB.failed)return !!P.wasHost;return true}
+function canPlay(){if(canEdit())return true;return !!(FB.on&&FB.user&&memLoaded&&mainLoaded&&P.me&&MEM[P.me]===myUid()&&S.players.some(p=>p.id===P.me))}
 function addDebts(s){(s.res||[]).forEach(r=>(r.pays||[]).forEach(x=>{if(x.m==='Da pagare')S.ledger.push({id:uid(),pid:r.pid,name:r.name,amt:x.amt,what:x.lab+' · '+s.name,date:s.date,paid:null})}))}
 const openDebts=()=>S.ledger.filter(d=>!d.paid);
-function debtsHTML(){const od=openDebts();if(!od.length)return'';return `<div class="card"><h3>Conti aperti <span class="muted small">${esc(money(sum(od,'amt')))} in tutto</span></h3>${od.map(d=>`<div class="prow" style="grid-template-columns:minmax(0,1fr) auto auto"><span>${esc(pname(d.pid)||d.name)}<small>${esc(d.what)} · ${esc(fdate(d.date))}</small></span><b>${esc(money(d.amt))}</b><button class="btn sm" data-a="debtPay" data-id="${esc(d.id)}">Saldato</button></div>`).join('')}</div>`}
-function saveSession(s){if(!canEdit())return toast('Solo il banco può salvare le partite');addDebts(s);s.t=Date.now();SESS=SESS.filter(x=>x.id!==s.id);SESS.push(s);SESS.sort(bySort);LS.set('tv-sess',SESS);putSess(s)}
+function debtsHTML(){const od=openDebts();if(!od.length)return'';return `<div class="card"><h3>Conti aperti <span class="muted small">${esc(money(sum(od,'amt')))} in tutto</span></h3>${od.map(d=>`<div class="prow" style="grid-template-columns:minmax(0,1fr) auto auto"><span>${esc(pname(d.pid)||d.name)}<small>${esc(d.what)} · ${esc(fdate(d.date))}</small></span><b>${esc(money(d.amt))}</b>${canEdit()?`<button class="btn sm" data-a="debtPay" data-id="${esc(d.id)}">Saldato</button>`:'<span></span>'}</div>`).join('')}</div>`}
+function saveSession(s){if(!canPlay())return toast('Solo il banco può salvare le partite');if(FB.on&&!FB.host)s.byPid=P.me;addDebts(s);s.t=Date.now();SESS=SESS.filter(x=>x.id!==s.id);SESS.push(s);SESS.sort(bySort);LS.set('tv-sess',SESS);putSess(s)}
 function delSession(id){if(!canEdit())return toast('Solo il banco può modificare lo storico');SESS=SESS.filter(x=>x.id!==id);LS.set('tv-sess',SESS);if(sessCol&&!ro)sessCol.doc(id).delete().catch(()=>{})}
 function onMain(snap){
   const fc=snap.metadata&&snap.metadata.fromCache;
   if(!snap.exists){if(!fc&&S.rev>0)queueWrite();return}
-  const d=snap.data()||{},r=Number(d.rev)||0;
-  if(r>S.rev||(FB.on&&!FB.host&&!(P.wasHost&&!FB.user)&&r!==S.rev&&!fc)){S=norm(clone(d));LS.set('tv-main',S);if(FB.on&&FB.recheck)FB.recheck();renderSafe()}
-  else if(r<S.rev&&!fc&&!(snap.metadata&&snap.metadata.hasPendingWrites))queueWrite();
+  const d=snap.data()||{},r=Number(d.rev)||0,busy=dirty||writing;
+  if(!busy&&(r>S.rev||(resync&&r===S.rev&&!fc)||(FB.on&&!FB.host&&!(P.wasHost&&!FB.user)&&r!==S.rev&&!fc))){resync=false;S=norm(clone(d));BASE=clone(d);LS.set('tv-main',S);if(FB.on&&FB.recheck)FB.recheck();renderSafe()}
+  else if(r<S.rev&&!fc&&!busy&&!(snap.metadata&&snap.metadata.hasPendingWrites)){if(!BASE)BASE=clone(d);queueWrite()}
+  else if(!busy&&!fc&&!BASE)BASE=clone(d);
 }
 function onSess(qs){
   const fc=qs.metadata&&qs.metadata.fromCache;
@@ -409,10 +414,16 @@ service cloud.firestore {
     match /gruppi/{g}/club/{d} {
       allow read: if true;
       allow write: if request.auth != null && request.auth.token.email == "${em}";
+      allow update: if d == 'main' && request.auth != null
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['live','rev','by','byPid','tpl','ctpl','structs','ledger'])
+        && (!request.resource.data.diff(resource.data).affectedKeys().hasAny(['ledger']) || request.resource.data.ledger.size() >= resource.data.ledger.size())
+        && get(/databases/$(database)/documents/gruppi/$(g)/membri/$(request.resource.data.byPid)).data.uid == request.auth.uid;
     }
     match /gruppi/{g}/sessioni/{d} {
       allow read: if true;
       allow write: if request.auth != null && request.auth.token.email == "${em}";
+      allow create: if request.auth != null
+        && get(/databases/$(database)/documents/gruppi/$(g)/membri/$(request.resource.data.byPid)).data.uid == request.auth.uid;
     }
     match /gruppi/{g}/membri/{pid} {
       allow read: if true;
@@ -460,6 +471,7 @@ function restDb(projectId){
   const meta={fromCache:false,hasPendingWrites:false};
   function doc(path){return{path,
     set:d=>req('PATCH',path,{fields:FV.to(d).mapValue.fields}),
+    update:(d,keys)=>{const f=FV.to(d).mapValue.fields,o={};keys.forEach(k=>{if(k in f)o[k]=f[k]});return req('PATCH',path,{fields:o},'?'+keys.map(k=>'updateMask.fieldPaths='+encodeURIComponent(k)).join('&'))},
     create:d=>req('PATCH',path,{fields:FV.to(d).mapValue.fields},'?currentDocument.exists=false'),
     delete:()=>req('DELETE',path),
     onSnapshot(next,err){let last=null,fails=0;const p=poller(async()=>{try{const j=await req('GET',path);fails=0;const k=j?j.updateTime:'none';if(k!==last){last=k;next({exists:!!j,id:path.split('/').pop(),data:()=>j?FV.fields(j.fields||{}):undefined,metadata:meta});if(doc.onChange)doc.onChange()}}catch(e){if(++fails===3&&err)err(e)}},()=>4000);return p.stop}}}
@@ -501,7 +513,7 @@ function avColor(name){let h=0;for(const ch of String(name||'?').trim()||'?')h=(
 function av(name,size=''){const n=String(name||'?').trim()||'?';let h=0;for(const ch of n)h=(h*31+ch.codePointAt(0))>>>0;const ps=n.split(/\s+/).filter(Boolean),f=w=>Array.from(w)[0]||'';const ini=(f(ps[0])+(ps[1]?f(ps[1]):'')).toUpperCase();return `<span class="av ${size}" style="--c:${AVC[h%AVC.length]}" aria-hidden="true">${esc(ini)}</span>`}
 const pname=pid=>{const p=S.players.find(x=>x.id===pid);return p?p.name:''};
 const nm=r=>pname(r.pid)||r.name||'—';
-function addPlayer(name){name=String(name||'').trim().replace(/\s+/g,' ').slice(0,40);if(!name)return null;const ex=S.players.find(p=>p.name.toLowerCase()===name.toLowerCase());if(ex)return ex.id;const id=uid();S.players.push({id,name});return id}
+function addPlayer(name){if(!canEdit()){toast('I nuovi giocatori li aggiunge il banco dal Club');return null}name=String(name||'').trim().replace(/\s+/g,' ').slice(0,40);if(!name)return null;const ex=S.players.find(p=>p.name.toLowerCase()===name.toLowerCase());if(ex)return ex.id;const id=uid();S.players.push({id,name});return id}
 
 /* ---------- tournament maths ---------- */
 const DURS=[60,90,120,150,180,210,240,300,360];
@@ -626,15 +638,15 @@ function eventsHTML(){const up=allEv().filter(e=>e.date>=today()).sort((a,b)=>(a
     return `<div class="card ev"><div class="row between"><div><b>${esc(new Date(e.date+'T12:00').toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'}))}${e.time?' · '+esc(e.time):''}</b><div class="muted small">${e.type==='cash'?'Cash game':'Torneo'}${e.note?' · '+esc(e.note):''}${e.prop?' · proposta da '+esc(pname(e.by)):''}</div></div><span class="badge">${yes.length} ci sono</span></div>
     <div class="row" style="gap:6px;margin-top:10px">${yes.map(k=>av(pname(k),'sm')).join('')}${mb.length?`<span class="muted small">${mb.length} forse</span>`:''}${no.length?`<span class="muted small">· ${no.length} no</span>`:''}</div>
     ${P.me?`<div class="seg seg3" style="margin-top:12px">${[['si','Ci sono'],['forse','Forse'],['no','Non ci sono']].map(([k,t])=>`<button data-a="rsvp" data-e="${esc(e.id)}" data-id="${esc(P.me)}" data-v="${k}" aria-pressed="${my===k}">${t}</button>`).join('')}</div>`:''}
-    ${(()=>{const del=canEdit()||(e.prop&&e.uid&&e.uid===myUid());return `<div class="evact">${canEdit()?`<button class="btn sm primary full" data-a="evStart" data-e="${esc(e.id)}">Inizia con chi c’è</button>`:''}<button class="btn ghost sm ${del?'':'full'}" data-a="evRsvp" data-e="${esc(e.id)}">Risposte di tutti</button>${del?`<button class="btn ghost sm" data-a="evDel" data-e="${esc(e.id)}">Elimina</button>`:''}</div>${canEdit()?'':'<div class="evnote">La partita la avvia il banco</div>'}`})()}</div>`}).join('')}</div>`:`<p class="muted" style="margin-top:8px">${canEdit()?'Nessuna serata in programma. Creane una e chiedete chi c’è.':'Nessuna serata in programma: proponine una tu.'}</p>`}`}
+    ${(()=>{const del=canEdit()||(e.prop&&e.uid&&e.uid===myUid());return `<div class="evact">${canPlay()?`<button class="btn sm primary full" data-a="evStart" data-e="${esc(e.id)}">Inizia con chi c’è</button>`:''}<button class="btn ghost sm ${del?'':'full'}" data-a="evRsvp" data-e="${esc(e.id)}">Risposte di tutti</button>${del?`<button class="btn ghost sm" data-a="evDel" data-e="${esc(e.id)}">Elimina</button>`:''}</div>${canPlay()?'':'<div class="evnote">Scegli chi sei per poter avviare la partita</div>'}`})()}</div>`}).join('')}</div>`:`<p class="muted" style="margin-top:8px">${canEdit()?'Nessuna serata in programma. Creane una e chiedete chi c’è.':'Nessuna serata in programma: proponine una tu.'}</p>`}`}
 function vHome(){
   const last=SESS.slice(0,3);
-  if(!canEdit())return `<h1>Ciao${P.me?' '+esc(pname(P.me)):''}!</h1><p class="muted">Proponi una serata e rispondi se ci sei. La partita la avvia il banco: quando parte la vedi qui in diretta, con bui e timer.</p>
+  if(!canPlay())return `<h1>Ciao${P.me?' '+esc(pname(P.me)):''}!</h1><p class="muted">Proponi una serata e rispondi se ci sei. Quando parte una partita la vedi qui in diretta, con bui e timer.</p>
   ${eventsHTML()}
   ${openDebts().length?`<h2>Da incassare</h2>${debtsHTML()}`:''}
   <h2>Ultime partite</h2>
   ${last.length?`<div class="hist">${last.map(histItem).join('')}</div>`:`<div class="card empty">Nessuna partita salvata.</div>`}`;
-  return `<h1>Che si gioca stasera?</h1>
+  return `<h1>${canEdit()?'Che si gioca stasera?':'Ciao'+(P.me?' '+esc(pname(P.me)):'')+', che si gioca stasera?'}</h1>
   <div class="picks">
     <button class="pick hot" data-a="newTour"><div><b>Torneo</b><span>Bui che salgono a tempo, rebuy, add-on, taglie, premi e punti in classifica</span></div><svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="42" cy="42" r="34" fill="none" stroke="rgba(255,255,255,.28)" stroke-width="7"/><circle cx="42" cy="42" r="34" fill="none" stroke="#fff" stroke-width="7" stroke-linecap="round" stroke-dasharray="150 214" transform="rotate(-90 42 42)"/><path d="M42 27c4 5 9.5 8.2 9.5 13a4.8 4.8 0 0 1-8.2 3.4l1.6 6.6h-5.8l1.6-6.6a4.8 4.8 0 0 1-8.2-3.4c0-4.8 5.5-8 9.5-13z" fill="#fff"/></svg></button>
     <button class="pick" data-a="newCash"><div><b>Cash game</b><span>Bui fissi, buy-in quando vuoi, cash out e conti di fine serata</span></div><svg viewBox="0 0 84 84" aria-hidden="true"><circle cx="33" cy="49" r="22" fill="#2a2e38"/><circle cx="33" cy="49" r="15" fill="none" stroke="#f6f5f1" stroke-opacity=".45" stroke-width="3" stroke-dasharray="3.2 4.2"/><circle cx="52" cy="35" r="22" fill="#ff4d5a"/><circle cx="52" cy="35" r="15" fill="none" stroke="#fff" stroke-width="3" stroke-dasharray="3.2 4.2"/><circle cx="52" cy="35" r="7" fill="#fff"/></svg></button>
@@ -658,7 +670,7 @@ function tourDraft(){
 }
 function selPlayers(d){
   return `<div class="chips">${S.players.map(p=>`<button class="pchip" data-a="selTog" data-id="${esc(p.id)}" aria-pressed="${d.sel.includes(p.id)}">${esc(p.name)}</button>`).join('')||'<span class="muted">Nessun giocatore nel club: aggiungili qui sotto.</span>'}</div>
-  <div class="addrow"><input id="draftNew" placeholder="Nome nuovo giocatore" maxlength="40" enterkeyhint="done" aria-label="Nome nuovo giocatore"><button class="btn sm" data-a="draftAdd">Aggiungi</button></div>
+  ${canEdit()?`<div class="addrow"><input id="draftNew" placeholder="Nome nuovo giocatore" maxlength="40" enterkeyhint="done" aria-label="Nome nuovo giocatore"><button class="btn sm" data-a="draftAdd">Aggiungi</button></div>`:''}
   ${S.players.length>1?`<div class="row" style="margin-top:8px"><button class="btn ghost sm" data-a="selAll">${d.sel.length===S.players.length?'Deseleziona tutti':'Seleziona tutti'}</button></div>`:''}`;
 }
 function lvEditor(lv,src){
@@ -1027,7 +1039,7 @@ function fbSection(){
     <div class="row" style="margin-top:12px"><button class="btn primary sm" data-a="fbOn">Attiva la condivisione</button></div>
     <h3 style="margin-top:20px">Ti hanno invitato?</h3><p class="muted small">Incolla il link o il codice di invito che ti hanno mandato.</p><div class="addrow"><input id="joinCode" placeholder="Link o codice di invito"><button class="btn sm" data-a="fbJoin">Entra nel gruppo</button></div></section>`;
   const code=btoa(unescape(encodeURIComponent(JSON.stringify(P.fb)))),link=location.protocol==='file:'?code:location.origin+location.pathname+'#join='+code;
-  return `<section class="card"><h3>Condivisione online (Firebase)</h3><p class="muted">Gruppo <b style="color:var(--ink)">${esc(P.fb.group)}</b> · ${FB.host?'sei entrato come banco ('+esc(FB.user.email)+') e puoi modificare.':FB.user?'su questo telefono puoi guardare e rispondere alle serate.':'collegamento in corso…'}</p>
+  return `<section class="card"><h3>Condivisione online (Firebase)</h3><p class="muted">Gruppo <b style="color:var(--ink)">${esc(P.fb.group)}</b> · ${FB.host?'sei entrato come banco ('+esc(FB.user.email)+') e puoi modificare.':FB.user?'su questo telefono puoi avviare e gestire le partite, proporre serate e rispondere.':'collegamento in corso…'}</p>
     <div class="row" style="margin-top:10px"><button class="btn sm primary" data-a="fbInvite" data-v="${esc(link)}">${location.protocol==='file:'?'Copia codice di invito':'Copia link di invito'}</button>${FB.host?'<button class="btn ghost sm" data-a="fbLeaveHost">Esci dal banco</button><button class="btn ghost sm" data-a="fbRules">Regole di sicurezza</button>':'<button class="btn sm" data-a="fbHost">Entra come banco</button>'}${FB.host?'<button class="btn danger sm" data-a="fbOff">Scollega</button>':''}</div>
     <p class="hint">${location.protocol==='file:'?'Stai usando il file HTML: copi un codice di invito. Gli altri aprono lo stesso file e lo incollano in Club, in “Ti hanno invitato?”.':'Manda il link nel gruppo WhatsApp: chi lo apre entra nel gruppo con i dati condivisi.'}</p></section>`;
 }
@@ -1114,7 +1126,7 @@ const findE=pid=>S.live.entries.find(e=>e.pid===pid);
 function regen(d=D,force){if(d.locked&&!force)return;d.locked=null;const r=plan({players:d.sel.length,stack:d.stack,rb:d.rb,ao:d.ao,dur:d.dur,brkMin:d.brkMin,anteMode:d.anteMode,lm:d.lm});d.levels=r.levels;d.lmin=r.info.m;d.plan=r.info}
 function refreshPrev(){const p=$('#prev');if(p&&D&&D.type==='tour')p.innerHTML=prevHTML()}
 function confirmSheet(title,text,act,id,label){sheet(`<h3>${title}</h3><p class="muted">${text}</p><div class="acts"><button class="btn primary" data-a="${act}" ${id!=null?`data-id="${esc(id)}"`:''}>${label}</button><button class="btn ghost" data-a="close">Annulla</button></div>`)}
-function pickSheet(title,text,avail,act,newAct){sheet(`<h3>${title}</h3><p class="muted">${text}</p><div class="chips">${avail.map(p=>`<button class="pchip" data-a="${act}" data-id="${esc(p.id)}">${esc(p.name)}</button>`).join('')||'<span class="muted">Tutti i giocatori del club sono già al tavolo.</span>'}</div><div class="addrow"><input id="pickNew" placeholder="Nuovo giocatore" maxlength="40" enterkeyhint="done" aria-label="Nuovo giocatore"><button class="btn sm" data-a="${newAct}">Aggiungi</button></div><div class="acts"><button class="btn ghost" data-a="close">Chiudi</button></div>`)}
+function pickSheet(title,text,avail,act,newAct){sheet(`<h3>${title}</h3><p class="muted">${text}</p><div class="chips">${avail.map(p=>`<button class="pchip" data-a="${act}" data-id="${esc(p.id)}">${esc(p.name)}</button>`).join('')||'<span class="muted">Tutti i giocatori del club sono già al tavolo.</span>'}</div>${canEdit()?`<div class="addrow"><input id="pickNew" placeholder="Nuovo giocatore" maxlength="40" enterkeyhint="done" aria-label="Nuovo giocatore"><button class="btn sm" data-a="${newAct}">Aggiungi</button></div>`:''}<div class="acts"><button class="btn ghost" data-a="close">Chiudi</button></div>`)}
 function amtSheet(title,text,val,act,id,label,quick){sheet(`<h3>${title}</h3><p class="muted">${text}</p><label class="f"><span>Importo (${esc(cur())})</span><input id="amt" inputmode="decimal" value="${esc(String(val).replace('.',','))}" autofocus></label>${quick&&quick.length?`<div class="chips" style="margin-top:10px">${quick.map(v=>`<button class="pchip" data-a="amtSet" data-v="${esc(v)}">${esc(money(v))}</button>`).join('')}</div>`:''}<div class="acts"><button class="btn primary" data-a="${act}" data-id="${esc(id)}">${label}</button><button class="btn ghost" data-a="close">Annulla</button></div>`)}
 function backupJSON(){return JSON.stringify({app:'tavolo-verde',v:1,saved:new Date().toISOString(),main:S,sessions:SESS})}
 const A={
@@ -1201,7 +1213,7 @@ const A={
   img:async t=>{const s=SESS.find(x=>x.id===t.dataset.id);if(!s)return;toast('Preparo l’immagine…');const c=await resultImage(s),url=c.toDataURL('image/png');TMP={canvas:c,name:s.name,redraw:()=>{}};sheet(`<h3>Immagine per WhatsApp</h3><p class="muted">Tieni premuto sull’immagine per salvarla o condividerla.</p><img src="${url}" alt="Risultati di ${esc(s.name)}" style="width:100%;border-radius:16px;margin-top:8px;display:block">${TOP&&navigator.canShare?'<div class="acts"><button class="btn primary" data-a="imgShare">Condividi</button></div>':''}<div class="acts"><button class="btn ghost" data-a="close">Chiudi</button></div>`)},
   imgShare:()=>{TMP.canvas.toBlob(b=>{const f=new File([b],'risultati.png',{type:'image/png'});try{if(navigator.canShare({files:[f]}))navigator.share({files:[f],title:TMP.name}).catch(()=>{});else toast('Condivisione non disponibile: tieni premuto sull’immagine')}catch(e){toast('Tieni premuto sull’immagine per salvarla')}})},
   fbOn:async()=>{const cfg=parseFbCfg($('#fbCfg').value),g=String($('#fbGroup').value||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40),email=String($('#fbEmail').value||'').trim().toLowerCase(),pw=String($('#fbPw').value||'');if(!cfg)return toast('Configurazione non riconosciuta: servono almeno apiKey e projectId');if(!g)return toast('Scegli un nome per il gruppo');if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))return toast('Inserisci la tua email');if(pw.length<6)return toast('La password deve avere almeno 6 caratteri');P.fb={cfg,group:g};LS.set('tv-prefs',P);S.hostH=emH(email);delete S.hostEmail;commit(true,true);FB.login={email,pw,create:true};toast('Collego il gruppo…');if(await initFb()){render();if(FB.host){A.fbRules();toast('Condivisione attiva')}}},
-  fbRules:()=>{const r=rulesTxt(FB.user&&FB.user.email||'');TMP={rules:r,redraw:()=>{}};sheet(`<h3>Regole di sicurezza</h3><p class="muted">Copia queste regole in Firebase → Firestore Database → Regole, poi tocca Pubblica. Così solo tu puoi modificare partite e storico, e ognuno solo le proprie risposte alle serate.</p><textarea readonly style="min-height:220px;font:12px/1.4 ui-monospace,monospace">${esc(r)}</textarea><div class="acts"><button class="btn primary" data-a="fbRulesCopy">Copia le regole</button><button class="btn ghost" data-a="close">Chiudi</button></div>`)},
+  fbRules:()=>{const r=rulesTxt(FB.user&&FB.user.email||'');TMP={rules:r,redraw:()=>{}};sheet(`<h3>Regole di sicurezza</h3><p class="muted">Copia queste regole in Firebase → Firestore Database → Regole, poi tocca Pubblica. Così i giocatori possono avviare e chiudere le partite, ma solo tu puoi cambiare giocatori, impostazioni e storico; ognuno risponde solo per sé alle serate.</p><textarea readonly style="min-height:220px;font:12px/1.4 ui-monospace,monospace">${esc(r)}</textarea><div class="acts"><button class="btn primary" data-a="fbRulesCopy">Copia le regole</button><button class="btn ghost" data-a="close">Chiudi</button></div>`)},
   fbRulesCopy:()=>{try{navigator.clipboard.writeText(TMP.rules).then(()=>toast('Regole copiate'),()=>toast('Seleziona il testo e copialo'))}catch(e){toast('Seleziona il testo e copialo')}},
   fbInvite:t=>{const l=t.dataset.v;try{navigator.clipboard.writeText(l).then(()=>toast('Invito copiato: mandalo nel gruppo'),()=>sheet(`<h3>Link di invito</h3><textarea readonly>${esc(l)}</textarea><div class="acts"><button class="btn ghost" data-a="close">Chiudi</button></div>`))}catch(e){sheet(`<h3>Link di invito</h3><textarea readonly>${esc(l)}</textarea><div class="acts"><button class="btn ghost" data-a="close">Chiudi</button></div>`)}},
   fbJoin:async()=>{let c=String($('#joinCode').value||'').trim();const i=c.indexOf('#join=');if(i>=0)c=c.slice(i+6);let o=null;try{o=JSON.parse(decodeURIComponent(escape(atob(c))))}catch(e){}if(!o||!o.cfg||!o.group)return toast('Codice di invito non valido');P.fb={cfg:o.cfg,group:o.group};LS.set('tv-prefs',P);toast('Collego il gruppo…');if(await initFb()){render();toast('Sei nel gruppo '+o.group)}},
@@ -1353,7 +1365,7 @@ window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(VIEW
 window.addEventListener('storage',e=>{if(e.key==='tv-main'&&!mainRef){const n=norm(LS.get('tv-main'));if(n.rev>S.rev){S=n;renderSafe()}}});
 
 /* Gruppo predefinito: chi apre l'app (anche dall'icona in Home) entra subito nel gruppo, senza link */
-const APP_VER='27';
+const APP_VER='28';
 const HOME_FB={"cfg":{"apiKey":"AIzaSyCk9TJ2cyISI24b_Wz1C8AgE_VzbWuJxm4","authDomain":"poker-da-rick.firebaseapp.com","projectId":"poker-da-rick","storageBucket":"poker-da-rick.firebasestorage.app","messagingSenderId":"867018943757","appId":"1:867018943757:web:abd731d81390e694509444"},"group":"poker-da_rick"};
 if(!P.fb&&HOME_FB&&!P.noHome&&location.protocol!=='file:'){P.fb={cfg:HOME_FB.cfg,group:HOME_FB.group};LS.set('tv-prefs',P)}
 if(location.hash.startsWith('#join=')){try{const o=JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(6)))));if(o&&o.cfg&&o.group){P.fb={cfg:o.cfg,group:o.group};LS.set('tv-prefs',P);setTimeout(()=>toast('Collegato al gruppo '+o.group),800)}}catch(e){}try{history.replaceState(null,'',location.pathname+location.search)}catch(e){location.hash=''}}
