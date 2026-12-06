@@ -392,18 +392,18 @@ function subscribeRefs(){
   if(unsubM){try{unsubM()}catch(e){}unsubM=null}
   setSync('wait');
   const lt=setTimeout(()=>{if(syncSt==='wait')setSync('slow')},10000);
-  unsubM=mainRef.onSnapshot(snap=>{
+  unsubM=mainRef.onSnapshot(snap=>{try{
     const fc=snap.metadata&&snap.metadata.fromCache;
     if(!fc){clearTimeout(lt);subTry=0;if(ro&&canEdit()){ro=false;queueWrite()}if(!ro)setSync('ok')}
     onMain(snap);
-    if(!fc&&!mainLoaded){mainLoaded=true;migrate=!snap.exists;const subS=()=>sessCol.onSnapshot(onSess,()=>setTimeout(subS,8000));subS()}
-  },e=>{clearTimeout(lt);setSync('err');console.warn('sync',e&&e.code);if(FB.on&&subTry<20){subTry++;setTimeout(subscribeRefs,Math.min(30000,4000*subTry))}});
+    if(!fc&&!mainLoaded){mainLoaded=true;migrate=!snap.exists;const subS=()=>sessCol.onSnapshot(q=>{try{onSess(q)}catch(err){console.error(err)}},()=>setTimeout(subS,8000));subS()}
+  }catch(err){console.error(err)}},e=>{clearTimeout(lt);setSync('err');console.warn('sync',e&&e.code);if(FB.on&&subTry<20){subTry++;setTimeout(subscribeRefs,Math.min(30000,4000*subTry))}});
 }
 async function initFb(){
   if(!P.fb||!P.fb.cfg||!P.fb.group)return false;
   try{
-    if(!window.firebase){const V='https://cdn.jsdelivr.net/npm/firebase@10.14.1/';await loadScript(V+'firebase-app-compat.js');await loadScript(V+'firebase-auth-compat.js');await loadScript(V+'firebase-firestore-compat.js')}
-    const app=firebase.apps&&firebase.apps.length?firebase.app():firebase.initializeApp(P.fb.cfg);const fs=app.firestore();try{await fs.enablePersistence({synchronizeTabs:true})}catch(e){}
+    if(!window.firebase){const V='https://cdn.jsdelivr.net/npm/firebase@13.3.0/';await loadScript(V+'firebase-app-compat.js');await loadScript(V+'firebase-auth-compat.js');await loadScript(V+'firebase-firestore-compat.js')}
+    const app=firebase.apps&&firebase.apps.length?firebase.app():firebase.initializeApp(P.fb.cfg);const fs=app.firestore();try{indexedDB&&indexedDB.deleteDatabase&&indexedDB.deleteDatabase('firestore/[DEFAULT]/'+P.fb.cfg.projectId+'/main')}catch(e){}
     const auth=FB.auth=app.auth();
     await new Promise(ok=>{const un=auth.onAuthStateChanged(u=>{un();ok(u)})});
     if(FB.login){const{email,pw,create}=FB.login;FB.login=null;try{if(auth.currentUser&&auth.currentUser.isAnonymous)await auth.signOut();if(create){try{await auth.createUserWithEmailAndPassword(email,pw)}catch(e){if(e&&e.code==='auth/email-already-in-use')await auth.signInWithEmailAndPassword(email,pw);else throw e}}else await auth.signInWithEmailAndPassword(email,pw)}catch(e){toast(authErr(e))}}
@@ -411,7 +411,7 @@ async function initFb(){
     const setUser=u=>{FB.user=u;FB.host=!!(u&&!u.isAnonymous&&u.email&&S.hostEmail&&u.email.toLowerCase()===String(S.hostEmail).toLowerCase());if(FB.host&&ro){ro=false;setSync('ok')}renderSafe()};
     setUser(auth.currentUser);auth.onAuthStateChanged(setUser);
     const g=String(P.fb.group).replace(/[^A-Za-z0-9_-]/g,'');mainRef=fs.doc('gruppi/'+g+'/club/main');sessCol=fs.collection('gruppi/'+g+'/sessioni');FB.rsvp=fs.collection('gruppi/'+g+'/rsvp');FB.on=true;
-    FB.rsvp.onSnapshot(qs=>{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(!x.pid)return;Object.entries(x.ans||{}).forEach(([ev,v])=>{(m[ev]=m[ev]||{})[x.pid]=v})});FBR=m;renderSafe()},()=>{});
+    FB.rsvp.onSnapshot(qs=>{try{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(!x.pid)return;Object.entries(x.ans||{}).forEach(([ev,v])=>{(m[ev]=m[ev]||{})[x.pid]=v})});FBR=m;renderSafe()}catch(err){console.error(err)}},()=>{});
     subscribeRefs();return true;
   }catch(e){console.error(e);setSync('err');toast('Collegamento a Firebase non riuscito: controlla la configurazione');return false}
 }
