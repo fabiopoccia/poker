@@ -1044,14 +1044,17 @@ async function resultImage(s){
   const fit=(t,max,sz,wt)=>{g.font=`${wt} ${sz}px ${F}`;while(g.measureText(t).width>max&&t.length>3)t=t.slice(0,-2)+'…';return t};
   g.fillStyle='#ff4d5a';g.beginPath();g.roundRect(72,70,64,64,18);g.fill();T('♠',104,118,40,800,'#fff','center');T('Poker da Rick',156,114,34,700,'#f6f5f1');
   T(fit(s.name,W-144,72,800),72,240,72,800,'#f6f5f1');T(fdate(s.date)+' · '+(s.type==='tour'?s.n+' giocatori · montepremi '+money(s.pool):'cash game · bui '+nf(s.sb)+'/'+nf(s.bb)),72,296,30,500,'#969cab');
+  const lim=s.left?H-165:H-115;// le righe finiscono sopra la scritta in basso
   if(s.type==='tour'){
     const top=s.res.slice(0,3),pos=[[W/2,560,1],[W/2-320,640,2],[W/2+320,690,3]];
     top.forEach((r,i)=>{const[x,y,k]=pos[i];const col=['#ff4d5a','#7fb0ff','#ffc46b'][i];g.fillStyle=col;g.beginPath();g.arc(x,y-140,k===1?84:66,0,7);g.fill();T((nm(r)[0]||'?').toUpperCase(),x,y-140+(k===1?30:24),k===1?84:64,800,'#0c0d11','center');T(fit(nm(r),300,40,700),x,y,40,700,'#f6f5f1','center');const w=num(r.prize)+num(r.bounty);T(w?money(w):'—',x,y+56,k===1?56:44,800,k===1?'#ff8a93':'#f6f5f1','center');T(k+'°'+(r.title&&w?' · '+r.title:''),x,y+100,26,500,'#969cab','center')});
-    let y=860;g.fillStyle='rgba(255,255,255,.08)';g.fillRect(72,y-50,W-144,2);s.res.slice(3,11).forEach(r=>{T(r.pos+'°',72,y,32,700,'#969cab');T(fit(nm(r),560,32,600),150,y,32,600,'#f6f5f1');const w=num(r.prize)+num(r.bounty);if(w)T(money(w),W-72,y,32,700,'#f6f5f1','right');y+=56});
+    const rest=s.res.slice(3,11),st=Math.min(56,(lim-860)/Math.max(rest.length-1,1)),fz=Math.round(Math.min(32,st*.6));
+    let y=860;g.fillStyle='rgba(255,255,255,.08)';g.fillRect(72,y-50,W-144,2);rest.forEach(r=>{T(r.pos+'°',72,y,fz,700,'#969cab');T(fit(nm(r),560,fz,600),150,y,fz,600,'#f6f5f1');const w=num(r.prize)+num(r.bounty);if(w)T(money(w),W-72,y,fz,700,'#f6f5f1','right');y+=st});
   }else{
-    let y=420;s.res.slice(0,12).forEach((r,i)=>{g.fillStyle=i%2?'rgba(255,255,255,.03)':'rgba(255,255,255,.06)';g.beginPath();g.roundRect(60,y-52,W-120,74,18);g.fill();T(fit(nm(r),560,38,700),96,y,38,700,'#f6f5f1');T(signed(r.net).replace('\u00a0',' '),W-96,y,40,800,r.net>0?'#4fd69a':r.net<0?'#ff8089':'#f6f5f1','right');y+=88});
+    const rows=s.res.slice(0,12),st=Math.min(88,(lim-368)/Math.max(rows.length,1)),k=st/88,bh=74*k,f1=Math.round(38*Math.min(1,k*1.08)),f2=Math.round(40*Math.min(1,k*1.08));
+    let y=368;rows.forEach((r,i)=>{g.fillStyle=i%2?'rgba(255,255,255,.03)':'rgba(255,255,255,.06)';g.beginPath();g.roundRect(60,y,W-120,bh,Math.min(18,bh/3));g.fill();const by=y+bh/2+f1*.36;T(fit(nm(r),560,f1,700),96,by,f1,700,'#f6f5f1');T(signed(r.net).replace('\u00a0',' '),W-96,by,f2,800,r.net>0?'#4fd69a':r.net<0?'#ff8089':'#f6f5f1','right');y+=st});
   }
-  if(s.left)T('Avanzo '+money(s.left.amt)+' → '+destTxt(s.left),72,H-110,28,500,'#969cab');
+  if(s.left)T(fit('Avanzo '+money(s.left.amt)+' → '+destTxt(s.left),W-144,28,500),72,H-110,28,500,'#969cab');
   T('Creato con Poker da Rick',72,H-60,26,500,'#5f6472');
   return c;
 }
@@ -1396,7 +1399,7 @@ window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(VIEW
 window.addEventListener('storage',e=>{if(e.key==='tv-main'&&!mainRef){const n=norm(LS.get('tv-main'));if(n.rev>S.rev){S=n;renderSafe()}}});
 
 /* Gruppo predefinito: chi apre l'app (anche dall'icona in Home) entra subito nel gruppo, senza link */
-const APP_VER='32';
+const APP_VER='33';
 const HOME_FB={"cfg":{"apiKey":"AIzaSyCk9TJ2cyISI24b_Wz1C8AgE_VzbWuJxm4","authDomain":"poker-da-rick.firebaseapp.com","projectId":"poker-da-rick","storageBucket":"poker-da-rick.firebasestorage.app","messagingSenderId":"867018943757","appId":"1:867018943757:web:abd731d81390e694509444"},"group":"poker-da_rick"};
 if(!P.fb&&HOME_FB&&!P.noHome&&location.protocol!=='file:'){P.fb={cfg:HOME_FB.cfg,group:HOME_FB.group};LS.set('tv-prefs',P)}
 if(location.hash.startsWith('#join=')){try{const o=JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(6)))));if(o&&o.cfg&&o.group){P.fb={cfg:o.cfg,group:o.group};LS.set('tv-prefs',P);setTimeout(()=>toast('Collegato al gruppo '+o.group),800)}}catch(e){}try{history.replaceState(null,'',location.pathname+location.search)}catch(e){location.hash=''}}
