@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Tavolo Verde</title>
+<title>Poker da Rick</title>
 <meta name="theme-color" content="#0c0d11">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="Tavolo Verde">
+<meta name="apple-mobile-web-app-title" content="Poker da Rick">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -278,7 +278,7 @@ dl.gl dt{font-weight:600}dl.gl dd{margin:0;color:var(--mute)}
 </head>
 <body>
 <header class="top">
-  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#ff4d5a"/><circle cx="16" cy="16" r="10.5" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="2" stroke-dasharray="2 3.5"/><path d="M16 9.2c2 2.6 4.7 4.2 4.7 6.6a2.4 2.4 0 0 1-4.1 1.7l.8 3.3h-2.8l.8-3.3a2.4 2.4 0 0 1-4.1-1.7c0-2.4 2.7-4 4.7-6.6z" fill="#fff"/></svg>Tavolo Verde</div>
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#ff4d5a"/><circle cx="16" cy="16" r="10.5" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="2" stroke-dasharray="2 3.5"/><path d="M16 9.2c2 2.6 4.7 4.2 4.7 6.6a2.4 2.4 0 0 1-4.1 1.7l.8 3.3h-2.8l.8-3.3a2.4 2.4 0 0 1-4.1-1.7c0-2.4 2.7-4 4.7-6.6z" fill="#fff"/></svg>Poker da Rick</div>
   <span id="sync">Salvato sul dispositivo</span>
 </header>
 <main id="view"></main>
@@ -913,7 +913,7 @@ async function resultImage(s){
   const glow=g.createRadialGradient(W/2,-80,10,W/2,-80,700);glow.addColorStop(0,'rgba(255,77,90,.45)');glow.addColorStop(1,'rgba(255,77,90,0)');g.fillStyle=glow;g.fillRect(0,0,W,H);
   const T=(t,x,y,sz,wt,col,al='left')=>{g.font=`${wt} ${sz}px ${F}`;g.fillStyle=col;g.textAlign=al;g.fillText(t,x,y)};
   const fit=(t,max,sz,wt)=>{g.font=`${wt} ${sz}px ${F}`;while(g.measureText(t).width>max&&t.length>3)t=t.slice(0,-2)+'…';return t};
-  g.fillStyle='#ff4d5a';g.beginPath();g.roundRect(72,70,64,64,18);g.fill();T('♠',104,118,40,800,'#fff','center');T('Tavolo Verde',156,114,34,700,'#f6f5f1');
+  g.fillStyle='#ff4d5a';g.beginPath();g.roundRect(72,70,64,64,18);g.fill();T('♠',104,118,40,800,'#fff','center');T('Poker da Rick',156,114,34,700,'#f6f5f1');
   T(fit(s.name,W-144,72,800),72,240,72,800,'#f6f5f1');T(fdate(s.date)+' · '+(s.type==='tour'?s.n+' giocatori · montepremi '+money(s.pool):'cash game · bui '+nf(s.sb)+'/'+nf(s.bb)),72,296,30,500,'#969cab');
   if(s.type==='tour'){
     const top=s.res.slice(0,3),pos=[[W/2,560,1],[W/2-320,640,2],[W/2+320,690,3]];
@@ -923,7 +923,7 @@ async function resultImage(s){
     let y=420;s.res.slice(0,12).forEach((r,i)=>{g.fillStyle=i%2?'rgba(255,255,255,.03)':'rgba(255,255,255,.06)';g.beginPath();g.roundRect(60,y-52,W-120,74,18);g.fill();T(fit(nm(r),560,38,700),96,y,38,700,'#f6f5f1');T(signed(r.net).replace('\u00a0',' '),W-96,y,40,800,r.net>0?'#4fd69a':r.net<0?'#ff8089':'#f6f5f1','right');y+=88});
   }
   if(s.left)T('Avanzo '+money(s.left.amt)+' → '+destTxt(s.left),72,H-110,28,500,'#969cab');
-  T('Creato con Tavolo Verde',72,H-60,26,500,'#5f6472');
+  T('Creato con Poker da Rick',72,H-60,26,500,'#5f6472');
   return c;
 }
 function vHist(){
@@ -1013,9 +1013,9 @@ function vRules(){
 /* ---------- WhatsApp ---------- */
 const MED=['🥇','🥈','🥉'];
 const plainMoney=n=>money(n).replace('\u00a0',' ');
-function txtRank(){const ss=RS==='*'?'Tutte le stagioni':RS;if(RT==='tour'){const rows=rankTour();return `🏆 *Classifica tornei* · ${ss}\n\n`+rows.map((r,i)=>`${MED[i]||(i+1)+'.'} ${nm(r)} — *${nf(r.pts)} pt*  (${r.t} ${r.t===1?'torneo':'tornei'}, ${r.w} ${r.w===1?'vittoria':'vittorie'}, netto ${signed(r.net).replace('\u00a0',' ')})`).join('\n')+`\n\n_Tavolo Verde_`}const rows=rankCash();return `💰 *Classifica cash game* · ${ss}\n\n`+rows.map((r,i)=>`${MED[i]||(i+1)+'.'} ${nm(r)} — *${signed(r.net).replace('\u00a0',' ')}*  (${r.n} ${r.n===1?'sessione':'sessioni'})`).join('\n')+`\n\n_Tavolo Verde_`}
-function txtSess(s){if(s.type==='tour'){return `🏆 *${s.name}* · ${fdate(s.date)}\n${s.n} iscritti · montepremi ${plainMoney(s.pool)}\n\n`+s.res.map(r=>{const w=num(r.prize)+num(r.bounty);return `${MED[r.pos-1]||r.pos+'°'} ${nm(r)}${w?' — *'+plainMoney(w)+'*':''}${r.title&&num(r.prize)>0?' ('+r.title+(r.extra?' + '+r.extra:'')+')':r.extra?' ('+r.extra+')':''}${r.ko?' · '+r.ko+' KO':''} · ${nf(ptsFor(r))} pt`}).join('\n')+`\n\n_Tavolo Verde_`}
-const t=settle(s.res);return `💰 *${s.name}* · ${fdate(s.date)}\nBui ${nf(s.sb)}/${nf(s.bb)} · durata ${durTxt(s.dur)}\n\n`+s.res.map(r=>`${nm(r)}: *${signed(r.net).replace('\u00a0',' ')}* (buy-in ${plainMoney(r.in)}, uscita ${plainMoney(r.out)})`).join('\n')+(t.length?`\n\n💸 *Chi paga chi*\n`+t.map(x=>`${x.from} → ${x.to}: ${plainMoney(x.v)}`).join('\n'):'')+`\n\n_Tavolo Verde_`}
+function txtRank(){const ss=RS==='*'?'Tutte le stagioni':RS;if(RT==='tour'){const rows=rankTour();return `🏆 *Classifica tornei* · ${ss}\n\n`+rows.map((r,i)=>`${MED[i]||(i+1)+'.'} ${nm(r)} — *${nf(r.pts)} pt*  (${r.t} ${r.t===1?'torneo':'tornei'}, ${r.w} ${r.w===1?'vittoria':'vittorie'}, netto ${signed(r.net).replace('\u00a0',' ')})`).join('\n')+`\n\n_Poker da Rick_`}const rows=rankCash();return `💰 *Classifica cash game* · ${ss}\n\n`+rows.map((r,i)=>`${MED[i]||(i+1)+'.'} ${nm(r)} — *${signed(r.net).replace('\u00a0',' ')}*  (${r.n} ${r.n===1?'sessione':'sessioni'})`).join('\n')+`\n\n_Poker da Rick_`}
+function txtSess(s){if(s.type==='tour'){return `🏆 *${s.name}* · ${fdate(s.date)}\n${s.n} iscritti · montepremi ${plainMoney(s.pool)}\n\n`+s.res.map(r=>{const w=num(r.prize)+num(r.bounty);return `${MED[r.pos-1]||r.pos+'°'} ${nm(r)}${w?' — *'+plainMoney(w)+'*':''}${r.title&&num(r.prize)>0?' ('+r.title+(r.extra?' + '+r.extra:'')+')':r.extra?' ('+r.extra+')':''}${r.ko?' · '+r.ko+' KO':''} · ${nf(ptsFor(r))} pt`}).join('\n')+`\n\n_Poker da Rick_`}
+const t=settle(s.res);return `💰 *${s.name}* · ${fdate(s.date)}\nBui ${nf(s.sb)}/${nf(s.bb)} · durata ${durTxt(s.dur)}\n\n`+s.res.map(r=>`${nm(r)}: *${signed(r.net).replace('\u00a0',' ')}* (buy-in ${plainMoney(r.in)}, uscita ${plainMoney(r.out)})`).join('\n')+(t.length?`\n\n💸 *Chi paga chi*\n`+t.map(x=>`${x.from} → ${x.to}: ${plainMoney(x.v)}`).join('\n'):'')+`\n\n_Poker da Rick_`}
 function txtLive(){const L=S.live;if(L.type==='cash'){const rows=cashRows(L,null);return `🃏 *${L.name}* · in corso\nBui ${nf(L.sb)}/${nf(L.bb)}\n\n`+rows.map(r=>`${r.name}: buy-in ${plainMoney(r.in)}${L.pl.find(p=>p.pid===r.pid).on?' · al tavolo':' · uscito '+signed(r.net).replace('\u00a0',' ')}`).join('\n')}
 const c=clk(L),l=L.levels[c.i],cu=playLv(L,c.i),act=active(L),am=prizes(L);return `🃏 *${L.name}* · in corso\n${l.brk?'☕ Pausa':'Livello '+lvNo(L,c.i)} · bui *${nf(cu.sb)}/${nf(cu.bb)}*${cu.ante?' · ante '+nf(cu.ante):''}\n⏱ ${mmss(c.left)} alla fine del livello\n👥 ${act.length}/${L.entries.length} in gioco · montepremi ${plainMoney(pool(L))}\n\n*Premi*\n`+L.payout.map((p,i)=>`${MED[i]||(i+1)+'°'} ${p.name}: ${plainMoney(am[i]||0)}${p.extra?' + '+p.extra:''}`).join('\n')+`\n\n*In gioco:* ${act.map(e=>e.name).join(', ')}`}
 function shareWA(text){const url='https://wa.me/?text='+encodeURIComponent(text);sheet(`<h3>Condividi su WhatsApp</h3><p class="muted">Anteprima del messaggio:</p><pre class="wa">${esc(text)}</pre><div class="acts"><a class="btn primary wa-btn" href="${esc(url)}" target="_blank" rel="noopener">Apri WhatsApp</a>${TOP&&navigator.share?'<button class="btn" data-a="waShare">Altre app…</button>':''}<button class="btn" data-a="waCopy">Copia il testo</button><button class="btn ghost" data-a="close">Chiudi</button></div>`);TMP={wa:text,redraw:()=>{}}}
