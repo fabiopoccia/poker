@@ -63,9 +63,9 @@ input,select,textarea{font:16px Inter,sans-serif;color:var(--ink);background:var
 input:focus,select:focus,textarea:focus{border-color:rgba(255,77,90,.6);outline:none}
 input::placeholder,textarea::placeholder{color:#5f6472}
 textarea{min-height:140px;font-size:14px}
-input[type=date]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;width:100%;line-height:28px;text-align:left}
-input[type=date]::-webkit-date-and-time-value{text-align:left;margin:0}
-input[type=date]::-webkit-calendar-picker-indicator{filter:invert(1);opacity:.6}
+input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;width:100%;box-sizing:border-box;line-height:28px;text-align:left}
+input[type=date]::-webkit-date-and-time-value,input[type=time]::-webkit-date-and-time-value{text-align:left;margin:0}
+input[type=date]::-webkit-calendar-picker-indicator,input[type=time]::-webkit-calendar-picker-indicator{filter:invert(1);opacity:.6}
 label.f{min-width:0;max-width:100%}
 select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--mute) 50%),linear-gradient(135deg,var(--mute) 50%,transparent 50%);background-position:calc(100% - 18px) 50%,calc(100% - 13px) 50%;background-size:5px 5px;background-repeat:no-repeat;padding-right:34px}
 label.f{display:grid;gap:6px;font-size:13px;font-weight:500;color:var(--mute);align-content:end}
@@ -1396,7 +1396,7 @@ window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(VIEW
 window.addEventListener('storage',e=>{if(e.key==='tv-main'&&!mainRef){const n=norm(LS.get('tv-main'));if(n.rev>S.rev){S=n;renderSafe()}}});
 
 /* Gruppo predefinito: chi apre l'app (anche dall'icona in Home) entra subito nel gruppo, senza link */
-const APP_VER='31';
+const APP_VER='32';
 const HOME_FB={"cfg":{"apiKey":"AIzaSyCk9TJ2cyISI24b_Wz1C8AgE_VzbWuJxm4","authDomain":"poker-da-rick.firebaseapp.com","projectId":"poker-da-rick","storageBucket":"poker-da-rick.firebasestorage.app","messagingSenderId":"867018943757","appId":"1:867018943757:web:abd731d81390e694509444"},"group":"poker-da_rick"};
 if(!P.fb&&HOME_FB&&!P.noHome&&location.protocol!=='file:'){P.fb={cfg:HOME_FB.cfg,group:HOME_FB.group};LS.set('tv-prefs',P)}
 if(location.hash.startsWith('#join=')){try{const o=JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(6)))));if(o&&o.cfg&&o.group){P.fb={cfg:o.cfg,group:o.group};LS.set('tv-prefs',P);setTimeout(()=>toast('Collegato al gruppo '+o.group),800)}}catch(e){}try{history.replaceState(null,'',location.pathname+location.search)}catch(e){location.hash=''}}
