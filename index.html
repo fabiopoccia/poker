@@ -380,7 +380,7 @@ function onMain(snap){
   const fc=snap.metadata&&snap.metadata.fromCache;
   if(!snap.exists){if(!fc&&S.rev>0)queueWrite();return}
   const d=snap.data()||{},r=Number(d.rev)||0;
-  if(r>S.rev){S=norm(clone(d));LS.set('tv-main',S);if(FB.on&&FB.recheck)FB.recheck();renderSafe()}
+  if(r>S.rev||(FB.on&&!FB.host&&r!==S.rev&&!fc)){S=norm(clone(d));LS.set('tv-main',S);if(FB.on&&FB.recheck)FB.recheck();renderSafe()}
   else if(r<S.rev&&!fc&&!(snap.metadata&&snap.metadata.hasPendingWrites))queueWrite();
 }
 function onSess(qs){
@@ -1206,7 +1206,7 @@ const A={
   fbHostOk:async()=>{const a=FB.auth;if(!a)return toast('Connessione in corso, riprova');const em=String($('#hostEmail').value||'').trim().toLowerCase(),pw=String($('#hostPw').value||'');try{if(a.currentUser&&a.currentUser.isAnonymous)await a.signOut();await a.signInWithEmailAndPassword(em,pw);closeSheet();toast(FB.host?'Ora puoi modificare':'Accesso fatto, ma questa non è l’email del banco')}catch(e){toast(authErr(e));if(!a.currentUser)a.signInAnonymously().catch(()=>{})}},
   fbLeaveHost:async()=>{const a=FB.auth;if(!a)return;await a.signOut();try{await a.signInAnonymously()}catch(e){}render();toast('Sei uscito dal banco')},
   fbOff:()=>confirmSheet('Scollegare il gruppo?','Questo telefono smette di sincronizzarsi. I dati online restano dove sono.','fbOffOk',null,'Scollega'),
-  fbOffOk:async()=>{try{FB.auth&&await FB.auth.signOut()}catch(e){}P.fb=null;LS.set('tv-prefs',P);location.reload()},
+  fbOffOk:async()=>{P.noHome=true;try{FB.auth&&await FB.auth.signOut()}catch(e){}P.fb=null;LS.set('tv-prefs',P);location.reload()},
   seatDraw:()=>{const L=S.live;drawSeats(L,liveIds(L));commit();toast('Posti sorteggiati')},
   seatMove:t=>{const L=S.live,[tb,st]=t.dataset.v.split('|').map(Number);L.seats[t.dataset.id]={t:tb,s:st};commit()},
   btnNext:t=>{const L=S.live,tb=+t.dataset.v,{m}=tablesOf(L),seats=(m[tb]||[]).map(x=>x.s);if(!seats.length)return;const cur=L.btn[tb]||0,nx=seats.find(s=>s>cur)||seats[0];L.btn[tb]=nx;commit()},
@@ -1349,6 +1349,9 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(VIEWS.includes(v)&&v!==VIEW){VIEW=v;render()}});
 window.addEventListener('storage',e=>{if(e.key==='tv-main'&&!mainRef){const n=norm(LS.get('tv-main'));if(n.rev>S.rev){S=n;renderSafe()}}});
 
+/* Gruppo predefinito: chi apre l'app (anche dall'icona in Home) entra subito nel gruppo, senza link */
+const HOME_FB={"cfg":{"apiKey":"AIzaSyCk9TJ2cyISI24b_Wz1C8AgE_VzbWuJxm4","authDomain":"poker-da-rick.firebaseapp.com","projectId":"poker-da-rick","storageBucket":"poker-da-rick.firebasestorage.app","messagingSenderId":"867018943757","appId":"1:867018943757:web:abd731d81390e694509444"},"group":"poker-da_rick"};
+if(!P.fb&&HOME_FB&&!P.noHome&&location.protocol!=='file:'){P.fb={cfg:HOME_FB.cfg,group:HOME_FB.group};LS.set('tv-prefs',P)}
 if(location.hash.startsWith('#join=')){try{const o=JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(6)))));if(o&&o.cfg&&o.group){P.fb={cfg:o.cfg,group:o.group};LS.set('tv-prefs',P);setTimeout(()=>toast('Collegato al gruppo '+o.group),800)}}catch(e){}try{history.replaceState(null,'',location.pathname+location.search)}catch(e){location.hash=''}}
 const h0=location.hash.slice(1);if(VIEWS.includes(h0))VIEW=h0;
 render();
