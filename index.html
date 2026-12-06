@@ -364,7 +364,9 @@ function onSess(qs){
   if(!fc)migrate=false;
   SESS=qs.docs.map(x=>x.data()).filter(okSess).map(clone).sort(bySort);LS.set('tv-sess',SESS);renderSafe();
 }
-const FB={on:false,host:false,user:null,auth:null,rsvp:null};let FBR={};
+const FB={on:false,host:false,user:null,auth:null,rsvp:null};let FBR={},MEM={},memLoaded=false;
+const myUid=()=>FB.user&&FB.user.uid;
+const isMine=pid=>!FB.on||FB.host||(MEM[pid]&&MEM[pid]===myUid());
 function loadScript(src){return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=ko;document.head.appendChild(s)})}
 function parseFbCfg(txt){const o={};['apiKey','authDomain','projectId','storageBucket','messagingSenderId','appId'].forEach(k=>{const m=new RegExp(k+'["\']?\\s*:\\s*["\']([^"\']+)["\']').exec(String(txt||''));if(m)o[k]=m[1]});return o.apiKey&&o.projectId?o:null}
 const authErr=e=>{const c=e&&e.code||'';return c.includes('wrong-password')||c.includes('invalid-credential')?'Email o password sbagliate':c.includes('weak-password')?'La password deve avere almeno 6 caratteri':c.includes('operation-not-allowed')?'Attiva Email/Password e Anonimo in Firebase → Authentication':c.includes('invalid-email')?'Email non valida':'Accesso non riuscito'};
@@ -381,9 +383,16 @@ service cloud.firestore {
       allow read: if true;
       allow write: if request.auth != null && request.auth.token.email == "${em}";
     }
+    match /gruppi/{g}/membri/{pid} {
+      allow read: if true;
+      allow create: if request.auth != null && request.resource.data.uid == request.auth.uid;
+      allow delete: if request.auth != null && (resource.data.uid == request.auth.uid || request.auth.token.email == "${em}");
+    }
     match /gruppi/{g}/rsvp/{uid} {
       allow read: if true;
-      allow write: if request.auth != null && request.auth.uid == uid;
+      allow create, update: if request.auth != null && request.auth.uid == uid
+        && get(/databases/$(database)/documents/gruppi/$(g)/membri/$(request.resource.data.pid)).data.uid == request.auth.uid;
+      allow delete: if request.auth != null && request.auth.uid == uid;
     }
   }
 }`;
@@ -414,10 +423,11 @@ function restDb(projectId){
   const meta={fromCache:false,hasPendingWrites:false};
   function doc(path){return{path,
     set:d=>req('PATCH',path,{fields:FV.to(d).mapValue.fields}),
+    create:d=>req('PATCH',path,{fields:FV.to(d).mapValue.fields},'?currentDocument.exists=false'),
     delete:()=>req('DELETE',path),
     onSnapshot(next,err){let last=null,fails=0;const p=poller(async()=>{try{const j=await req('GET',path);fails=0;const k=j?j.updateTime:'none';if(k!==last){last=k;next({exists:!!j,id:path.split('/').pop(),data:()=>j?FV.fields(j.fields||{}):undefined,metadata:meta});if(doc.onChange)doc.onChange()}}catch(e){if(++fails===3&&err)err(e)}},()=>4000);return p.stop}}}
   function col(path,every){return{path,doc:id=>doc(path+'/'+id),
-    onSnapshot(next){let last=null;const p=poller(async()=>{let docs=[],tok='';do{const j=await req('GET',path,null,'?pageSize=300'+(tok?'&pageToken='+encodeURIComponent(tok):''));if(!j)break;docs=docs.concat(j.documents||[]);tok=j.nextPageToken||''}while(tok);const k=docs.map(d=>d.name+d.updateTime).join('|');if(k!==last){last=k;const ds=docs.map(d=>({id:d.name.split('/').pop(),exists:true,data:()=>FV.fields(d.fields||{}),metadata:meta}));next({docs:ds,empty:!ds.length,size:ds.length,metadata:meta})}},every);col.pokes.push(p.now);return p.stop}}}
+    onSnapshot(next){let last=null;const p=poller(async()=>{let docs=[],tok='';do{const j=await req('GET',path,null,'?pageSize=300'+(tok?'&pageToken='+encodeURIComponent(tok):''));if(!j)break;docs=docs.concat(j.documents||[]);tok=j.nextPageToken||''}while(tok);const k=docs.map(d=>d.name+d.updateTime).join('|');if(k!==last){last=k;const ds=docs.map(d=>({id:d.name.split('/').pop(),exists:true,data:()=>FV.fields(d.fields||{}),metadata:meta}));next({docs:ds,empty:!ds.length,size:ds.length,metadata:meta})}},every);col.pokes.push(p.now);const st=p.stop;st.now=p.now;return st}}}
   col.pokes=[];doc.onChange=()=>col.pokes.forEach(f=>f());
   return{doc,collection:(p,every)=>col(p,every||(()=>300000))};
 }
@@ -433,7 +443,8 @@ async function initFb(){
     const setUser=u=>{FB.user=u;FB.host=!!(u&&!u.isAnonymous&&u.email&&(S.hostH?emH(u.email)===S.hostH:S.hostEmail&&u.email.toLowerCase()===String(S.hostEmail).toLowerCase()));if(FB.host&&S.hostEmail){S.hostH=emH(u.email);delete S.hostEmail;setTimeout(()=>commit(true),0)}if(FB.host&&ro){ro=false;setSync('ok')}renderSafe()};
     FB.recheck=()=>setUser(auth.currentUser);setUser(auth.currentUser);auth.onAuthStateChanged(setUser);
     const g=String(P.fb.group).replace(/[^A-Za-z0-9_-]/g,'');mainRef=fs.doc('gruppi/'+g+'/club/main');sessCol=fs.collection('gruppi/'+g+'/sessioni');FB.rsvp=fs.collection('gruppi/'+g+'/rsvp',()=>VIEW==='gioco'&&S.events.length?30000:300000);FB.on=true;
-    FB.rsvp.onSnapshot(qs=>{try{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(!x.pid)return;Object.entries(x.ans||{}).forEach(([ev,v])=>{(m[ev]=m[ev]||{})[x.pid]=v})});FBR=m;renderSafe()}catch(err){console.error(err)}},()=>{});
+    FB.mem=fs.collection('gruppi/'+g+'/membri',()=>VIEW==='club'||VIEW==='statistiche'?15000:120000);FB.memSub=FB.mem.onSnapshot(qs=>{try{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(x.uid)m[d.id]=x.uid});MEM=m;memLoaded=true;renderSafe()}catch(err){console.error(err)}});
+    FB.rsvp.onSnapshot(qs=>{try{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(!x.pid||(memLoaded&&MEM[x.pid]!==d.id))return;Object.entries(x.ans||{}).forEach(([ev,v])=>{(m[ev]=m[ev]||{})[x.pid]=v})});FBR=m;renderSafe()}catch(err){console.error(err)}},()=>{});
     subscribeRefs();return true;
   }catch(e){console.error(e);setSync('err');toast('Collegamento a Firebase non riuscito: controlla la configurazione');return false}
 }
@@ -545,7 +556,7 @@ const fld=(label,key,val,type='text',extra='')=>`<label class="f"><span>${label}
 const nfld=(label,key,val,extra='')=>fld(label,key,val,'text','inputmode="decimal" '+extra);
 const getPath=(o,p)=>p.split('.').reduce((a,k)=>a==null?a:a[k],o);
 function setPath(o,p,v){const ks=p.split('.'),last=ks.pop();const t=ks.reduce((a,k)=>a[k]=a[k]||{},o);t[last]=v}
-function go(v){if(!VIEWS.includes(v))v='gioco';VIEW=v;render();window.scrollTo(0,0);try{if(location.hash.slice(1)!==v)location.hash=v}catch(e){}}
+function go(v){if(!VIEWS.includes(v))v='gioco';VIEW=v;if((v==='club'||v==='statistiche')&&FB.memSub&&FB.memSub.now)FB.memSub.now();render();window.scrollTo(0,0);try{if(location.hash.slice(1)!==v)location.hash=v}catch(e){}}
 const ED=src=>src==='T'?TMP:D;
 const redraw=src=>src==='T'?TMP.redraw():render();
 
@@ -858,8 +869,8 @@ function groupSection(){
 let meRO=null;
 function vStats(){
   const ss=seasonList();if(!RS||(RS!=='*'&&!ss.includes(RS)))RS=S.settings.season;
-  const me=S.players.find(p=>p.id===P.me);
-  if(!me)return `<h1>Le mie statistiche</h1><div class="card"><h3>Chi sei?</h3><p class="muted">Scegli il tuo nome: su questo telefono vedrai le tue statistiche. Puoi cambiarlo quando vuoi.</p><div class="chips">${S.players.map(p=>`<button class="pchip" data-a="meSet" data-id="${esc(p.id)}">${esc(p.name)}</button>`).join('')||'<span class="muted">Prima aggiungi i giocatori dalla scheda Club.</span>'}</div></div>`;
+  let me=S.players.find(p=>p.id===P.me);if(me&&FB.on&&!FB.host&&memLoaded&&MEM[me.id]!==myUid())me=null;
+  if(!me)return `<h1>Le mie statistiche</h1><div class="card"><h3>Chi sei?</h3><p class="muted">Scegli il tuo nome: ${FB.on&&!FB.host?'resterà legato a questo telefono e nessun altro potrà prenderlo.':'su questo telefono vedrai le tue statistiche.'}</p><div class="chips">${S.players.map(p=>{const taken=FB.on&&MEM[p.id]&&MEM[p.id]!==myUid();return `<button class="pchip" data-a="meSet" data-id="${esc(p.id)}" ${taken?'disabled title="Già scelto da un altro telefono"':''}>${esc(p.name)}${taken?' · preso':''}</button>`}).join('')||'<span class="muted">Prima aggiungi i giocatori dalla scheda Club.</span>'}</div></div>`;
   const filt=`<div class="row between"><div class="seg seg3">${[['all','Tutto'],['tour','Tornei'],['cash','Cash']].map(([k,t])=>`<button data-a="st" data-v="${k}" aria-pressed="${ST===k}">${t}</button>`).join('')}</div><label style="flex:1 1 200px;max-width:320px"><select id="rsSel" aria-label="Stagione">${['*',...ss].map(x=>`<option value="${esc(x)}" ${x===RS?'selected':''}>${x==='*'?'Tutte le stagioni':esc(x)}</option>`).join('')}</select></label></div>`;
   STD=statData();const{pl,ses}=STD,o=pl.find(x=>x.pid===me.id);
   const head=`<div class="row between" style="margin:6px 0 16px"><div class="row" style="gap:14px;flex-wrap:nowrap">${av(me.name,'lg')}<div><h1 style="margin:0">${esc(me.name)}</h1><span class="muted small">Le mie statistiche</span></div></div><button class="btn ghost sm" data-a="meChange">Non sei tu?</button></div>`;
@@ -972,7 +983,7 @@ function vClub(){
   const st=S.settings;
   return `<h1>Club</h1><div class="stackc">
   <section class="card"><h3>Giocatori <span class="muted small">${S.players.length}</span></h3>
-    <div class="list">${S.players.map(p=>`<div class="pl" style="grid-template-columns:minmax(0,1fr) auto auto"><span style="display:flex;align-items:center;gap:12px;font-weight:600;padding-left:2px">${av(p.name,'sm')}${esc(p.name)}</span><button class="btn ghost sm" data-a="pRen" data-id="${esc(p.id)}">Rinomina</button><button class="btn danger sm" data-a="pDel" data-id="${esc(p.id)}">Elimina</button></div>`).join('')||'<p class="muted">Ancora nessuno. Aggiungi i nomi del tuo gruppo.</p>'}</div>
+    <div class="list">${S.players.map(p=>`<div class="pl" style="grid-template-columns:minmax(0,1fr) auto auto"><span style="display:flex;align-items:center;gap:12px;font-weight:600;padding-left:2px">${av(p.name,'sm')}<span>${esc(p.name)}${FB.on&&MEM[p.id]?`<small class="muted" style="display:block;font-weight:400;font-size:12px">collegato a un telefono${FB.host?` · <a href="#" data-a="memUnlock" data-id="${esc(p.id)}" style="color:var(--acc)">sblocca</a>`:''}</small>`:''}</span></span><button class="btn ghost sm" data-a="pRen" data-id="${esc(p.id)}">Rinomina</button><button class="btn danger sm" data-a="pDel" data-id="${esc(p.id)}">Elimina</button></div>`).join('')||'<p class="muted">Ancora nessuno. Aggiungi i nomi del tuo gruppo.</p>'}</div>
     ${(()=>{const have=new Set(S.players.map(p=>p.id)),miss={};SESS.forEach(x=>x.res.forEach(r=>{if(r.pid&&!have.has(r.pid))miss[r.pid]=r.name}));const n=Object.keys(miss).length;return n?`<div class="card hero-rec" style="margin-top:12px"><b>${n} giocatori sono nello storico ma non nell’elenco</b><p class="muted small" style="margin:4px 0 10px">${Object.values(miss).map(esc).join(', ')}</p><button class="btn sm primary" data-a="restorePl">Rimettili nell’elenco</button></div>`:''})()}
     <div class="addrow"><input id="clubNew" placeholder="Nome nuovo giocatore" maxlength="40" enterkeyhint="done" aria-label="Nome nuovo giocatore"><button class="btn sm" data-a="clubAdd">Aggiungi</button></div>
   </section>
@@ -1058,8 +1069,10 @@ const A={
   tab:t=>go(t.dataset.v),
   st:t=>{ST=t.dataset.v;render()},
   stP:t=>playerSheet(t.dataset.id),
-  meSet:t=>{P.me=t.dataset.id;LS.set('tv-prefs',P);render()},
-  meChange:()=>{P.me='';LS.set('tv-prefs',P);render()},
+  meSet:async t=>{const pid=t.dataset.id;if(FB.on&&FB.mem&&FB.user&&MEM[pid]!==myUid()){if(MEM[pid])return toast('Nome già preso da un altro telefono: chiedi al banco di sbloccarlo');try{await FB.mem.doc(pid).create({uid:myUid(),t:Date.now()});MEM[pid]=myUid()}catch(e){return toast('Nome già preso da un altro telefono: chiedi al banco di sbloccarlo')}}P.me=pid;LS.set('tv-prefs',P);render()},
+  meChange:async()=>{if(FB.on&&FB.mem&&P.me&&MEM[P.me]===myUid()){try{await FB.mem.doc(P.me).delete();delete MEM[P.me];await FB.rsvp.doc(myUid()).delete()}catch(e){}}P.me='';LS.set('tv-prefs',P);render()},
+  memUnlock:t=>confirmSheet('Sbloccare '+esc(pname(t.dataset.id))+'?','Il nome si scollega dal telefono che l’aveva scelto e potrà essere scelto di nuovo.','memUnlockOk',t.dataset.id,'Sblocca'),
+  memUnlockOk:async t=>{try{await FB.mem.doc(t.dataset.id).delete();delete MEM[t.dataset.id];closeSheet();render();toast('Nome sbloccato')}catch(e){toast('Sblocco non riuscito')}},
   waRank:()=>shareWA(txtRank()),
   waSess:t=>{const s=SESS.find(x=>x.id===t.dataset.id);if(s)shareWA(txtSess(s))},
   waLive:()=>shareWA(txtLive()),
@@ -1124,7 +1137,7 @@ const A={
   debtPay:t=>{const d=S.ledger.find(x=>x.id===t.dataset.id);if(!d)return;if(!t.dataset.m)return methodSheet('Saldo · '+esc(pname(d.pid)||d.name),esc(money(d.amt))+' · '+esc(d.what),'debtPay',d.id);d.paid={t:Date.now(),m:t.dataset.m};closeSheet();commit();toast('Saldato con '+t.dataset.m)},
   evNew:()=>sheet(`<h3>Nuova serata</h3><div class="g2"><label class="f"><span>Data</span><input type="date" id="evDate" value="${today()}"></label><label class="f"><span>Ora</span><input type="time" id="evTime" value="21:00"></label></div><label class="f" style="margin-top:10px"><span>Tipo</span><select id="evType"><option value="tour">Torneo</option><option value="cash">Cash game</option></select></label><label class="f" style="margin-top:10px"><span>Nota</span><input id="evNote" maxlength="80" placeholder="es. da Fabio, buy-in 20 €"></label><div class="acts"><button class="btn primary" data-a="evNewOk">Crea</button><button class="btn ghost" data-a="close">Annulla</button></div>`),
   evNewOk:()=>{const d=$('#evDate').value;if(!d)return toast('Scegli una data');S.events.push({id:uid(),date:d,time:$('#evTime').value||'',type:$('#evType').value,note:String($('#evNote').value||'').trim().slice(0,80),rsvp:{}});closeSheet();commit();toast('Serata creata: chiedete chi c’è')},
-  rsvp:t=>{const e=S.events.find(x=>x.id===t.dataset.e);if(!e)return;if(FB.on&&!FB.host){if(t.dataset.id!==P.me)return toast('Puoi rispondere solo per te');if(!FB.user)return toast('Connessione in corso, riprova');(FBR[e.id]=FBR[e.id]||{})[P.me]=t.dataset.v;FB.rsvp.doc(FB.user.uid).set({pid:P.me,name:pname(P.me),ans:Object.fromEntries(Object.keys(FBR).filter(ev=>FBR[ev][P.me]).map(ev=>[ev,FBR[ev][P.me]]))}).catch(()=>toast('Risposta non salvata'));if(!$('#sheet').hidden&&TMP&&TMP.redraw)TMP.redraw();else render();return}e.rsvp=e.rsvp||{};e.rsvp[t.dataset.id]=t.dataset.v;commit(!$('#sheet').hidden,true);if(!$('#sheet').hidden&&TMP&&TMP.redraw)TMP.redraw()},
+  rsvp:t=>{const e=S.events.find(x=>x.id===t.dataset.e);if(!e)return;if(FB.on&&!FB.host){if(t.dataset.id!==P.me)return toast('Puoi rispondere solo per te');if(!isMine(P.me))return toast('Prima scegli chi sei in Statistiche');if(!FB.user)return toast('Connessione in corso, riprova');(FBR[e.id]=FBR[e.id]||{})[P.me]=t.dataset.v;FB.rsvp.doc(FB.user.uid).set({pid:P.me,name:pname(P.me),ans:Object.fromEntries(Object.keys(FBR).filter(ev=>FBR[ev][P.me]).map(ev=>[ev,FBR[ev][P.me]]))}).catch(()=>toast('Risposta non salvata'));if(!$('#sheet').hidden&&TMP&&TMP.redraw)TMP.redraw();else render();return}e.rsvp=e.rsvp||{};e.rsvp[t.dataset.id]=t.dataset.v;commit(!$('#sheet').hidden,true);if(!$('#sheet').hidden&&TMP&&TMP.redraw)TMP.redraw()},
   evRsvp:t=>{const id=t.dataset.e;TMP={redraw:()=>{const e=S.events.find(x=>x.id===id);if(!e)return closeSheet();sheet(`<h3>Chi c’è?</h3><p class="muted">Segna la risposta di ognuno.</p><div class="list">${S.players.map(p=>{const v=rsvpOf(e)[p.id];return `<div class="payl" style="grid-template-columns:minmax(0,1fr) auto"><span class="row" style="gap:8px;flex-wrap:nowrap">${av(p.name,'sm')}${esc(p.name)}</span><div class="seg seg3">${[['si','Sì'],['forse','Forse'],['no','No']].map(([k,tt])=>`<button data-a="rsvp" data-e="${esc(id)}" data-id="${esc(p.id)}" data-v="${k}" aria-pressed="${v===k}">${tt}</button>`).join('')}</div></div>`}).join('')}</div><div class="acts"><button class="btn ghost" data-a="close">Chiudi</button></div>`)}};TMP.redraw()},
   evStart:t=>{const e=S.events.find(x=>x.id===t.dataset.e);if(!e)return;if(S.live)return toast('C’è già una partita in corso');const rr=rsvpOf(e),yes=Object.keys(rr).filter(k=>rr[k]==='si'&&S.players.some(p=>p.id===k));D=e.type==='cash'?cashDraft():tourDraft();if(yes.length)D.sel=yes;D.date=e.date;if(D.type==='tour'){regen(D,true);if(D.payAuto)applyAuto(D,D.sel.length)}render();window.scrollTo(0,0)},
   evDel:t=>{S.events=S.events.filter(x=>x.id!==t.dataset.e);commit()},
