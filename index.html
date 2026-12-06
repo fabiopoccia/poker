@@ -973,6 +973,7 @@ function vClub(){
   return `<h1>Club</h1><div class="stackc">
   <section class="card"><h3>Giocatori <span class="muted small">${S.players.length}</span></h3>
     <div class="list">${S.players.map(p=>`<div class="pl" style="grid-template-columns:minmax(0,1fr) auto auto"><span style="display:flex;align-items:center;gap:12px;font-weight:600;padding-left:2px">${av(p.name,'sm')}${esc(p.name)}</span><button class="btn ghost sm" data-a="pRen" data-id="${esc(p.id)}">Rinomina</button><button class="btn danger sm" data-a="pDel" data-id="${esc(p.id)}">Elimina</button></div>`).join('')||'<p class="muted">Ancora nessuno. Aggiungi i nomi del tuo gruppo.</p>'}</div>
+    ${(()=>{const have=new Set(S.players.map(p=>p.id)),miss={};SESS.forEach(x=>x.res.forEach(r=>{if(r.pid&&!have.has(r.pid))miss[r.pid]=r.name}));const n=Object.keys(miss).length;return n?`<div class="card hero-rec" style="margin-top:12px"><b>${n} giocatori sono nello storico ma non nell’elenco</b><p class="muted small" style="margin:4px 0 10px">${Object.values(miss).map(esc).join(', ')}</p><button class="btn sm primary" data-a="restorePl">Rimettili nell’elenco</button></div>`:''})()}
     <div class="addrow"><input id="clubNew" placeholder="Nome nuovo giocatore" maxlength="40" enterkeyhint="done" aria-label="Nome nuovo giocatore"><button class="btn sm" data-a="clubAdd">Aggiungi</button></div>
   </section>
   <section class="card"><h3>Stagione e punteggio</h3>
@@ -1191,6 +1192,7 @@ const A={
   rt:t=>{RT=t.dataset.v;render()},
   histDel:t=>confirmSheet('Eliminare questa partita?','Sparirà dallo storico e dalla classifica.','histDelOk',t.dataset.id,'Elimina'),
   histDelOk:t=>{delSession(t.dataset.id);closeSheet();commit();toast('Partita eliminata')},
+  restorePl:()=>{const have=new Set(S.players.map(p=>p.id));let n=0;SESS.forEach(x=>x.res.forEach(r=>{if(r.pid&&!have.has(r.pid)){have.add(r.pid);S.players.push({id:r.pid,name:String(r.name||'Giocatore').slice(0,40)});n++}}));commit();toast(n+' giocatori ripristinati')},
   clubAdd:()=>{const id=addPlayer($('#clubNew').value);if(!id)return;commit();setTimeout(()=>{const i=$('#clubNew');i&&i.focus()},0)},
   pRen:t=>{const p=S.players.find(x=>x.id===t.dataset.id);sheet(`<h3>Rinomina</h3><label class="f"><span>Nome</span><input id="ren" value="${esc(p.name)}" maxlength="40" autofocus></label><div class="acts"><button class="btn primary" data-a="pRenOk" data-id="${esc(p.id)}">Salva</button><button class="btn ghost" data-a="close">Annulla</button></div>`)},
   pRenOk:t=>{const v=String($('#ren').value||'').trim().slice(0,40);if(!v)return;const p=S.players.find(x=>x.id===t.dataset.id);p.name=v;if(S.live){(S.live.entries||S.live.pl||[]).forEach(e=>{if(e.pid===p.id)e.name=v})}closeSheet();commit()},
