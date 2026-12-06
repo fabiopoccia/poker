@@ -342,7 +342,7 @@ const SYNC={local:'Salvato sul dispositivo',wait:'Collegamento…',ok:'Sincroniz
 function setSync(s){syncSt=s;const el=$('#sync');if(el)el.textContent=SYNC[s]||''}
 function commit(noRender,force){if(!force&&!canEdit()){S=norm(LS.get('tv-main'));toast('Solo il banco può modificare: entra come banco nella scheda Club');render();return}S.rev=Math.max(Date.now(),(S.rev||0)+1);S.by=CID;LS.set('tv-main',S);queueWrite();if(!noRender)render()}
 function queueWrite(){if(!mainRef||ro)return;dirty=true;clearTimeout(wT);wT=setTimeout(flush,600)}
-async function flush(){if(writing||!dirty||!mainRef)return;writing=true;dirty=false;try{await mainRef.set(clone(S))}catch(e){if(e&&(e.code==='invalid_argument'||e.code==='permission-denied')){ro=true;setSync('ro')}else if(e&&(e.code==='unavailable'||e.code==='resource_exhausted')){dirty=true;setTimeout(flush,1500+Math.random()*1500)}}writing=false;if(dirty&&!ro)flush()}
+async function flush(){if(writing||!dirty||!mainRef)return;writing=true;dirty=false;try{await mainRef.set(clone(S))}catch(e){if(e&&e.code==='permission-denied'&&FB.on){dirty=true;setSync('err');setTimeout(flush,8000)}else if(e&&(e.code==='invalid_argument'||e.code==='permission-denied')){ro=true;setSync('ro')}else if(e&&(e.code==='unavailable'||e.code==='resource_exhausted')){dirty=true;setTimeout(flush,1500+Math.random()*1500)}}writing=false;if(dirty&&!ro)flush()}
 function putSess(s){if(sessCol&&!ro)sessCol.doc(s.id).set(clone(s)).catch(()=>toast('Salvataggio online non riuscito: la partita resta su questo dispositivo'))}
 function canEdit(){return!FB.on||FB.host}
 function addDebts(s){(s.res||[]).forEach(r=>(r.pays||[]).forEach(x=>{if(x.m==='Da pagare')S.ledger.push({id:uid(),pid:r.pid,name:r.name,amt:x.amt,what:x.lab+' · '+s.name,date:s.date,paid:null})}))}
@@ -387,15 +387,17 @@ service cloud.firestore {
   }
 }`;
 const pinHash=(pin,g)=>{let h=2166136261;for(const c of 'tv|'+g+'|'+pin){h^=c.codePointAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(36)};
+let subTry=0,unsubM=null;
 function subscribeRefs(){
+  if(unsubM){try{unsubM()}catch(e){}unsubM=null}
   setSync('wait');
   const lt=setTimeout(()=>{if(syncSt==='wait')setSync('slow')},10000);
-  mainRef.onSnapshot(snap=>{
+  unsubM=mainRef.onSnapshot(snap=>{
     const fc=snap.metadata&&snap.metadata.fromCache;
-    if(!fc){clearTimeout(lt);if(!ro)setSync('ok')}
+    if(!fc){clearTimeout(lt);subTry=0;if(ro&&canEdit()){ro=false;queueWrite()}if(!ro)setSync('ok')}
     onMain(snap);
-    if(!fc&&!mainLoaded){mainLoaded=true;migrate=!snap.exists;sessCol.onSnapshot(onSess,()=>{})}
-  },()=>{clearTimeout(lt);setSync('err')});
+    if(!fc&&!mainLoaded){mainLoaded=true;migrate=!snap.exists;const subS=()=>sessCol.onSnapshot(onSess,()=>setTimeout(subS,8000));subS()}
+  },e=>{clearTimeout(lt);setSync('err');console.warn('sync',e&&e.code);if(FB.on&&subTry<20){subTry++;setTimeout(subscribeRefs,Math.min(30000,4000*subTry))}});
 }
 async function initFb(){
   if(!P.fb||!P.fb.cfg||!P.fb.group)return false;
