@@ -299,14 +299,16 @@ dl.gl dt{font-weight:600}dl.gl dd{margin:0;color:var(--mute)}
 @media (min-width:700px){#sheet{align-items:center}#sheet .box{border-radius:28px;border-bottom:1px solid var(--line)}#sheet .box::before{display:none}}
 #toast{position:fixed;left:50%;bottom:calc(92px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:30;background:var(--ink);color:var(--bg);font-weight:600;font-size:15px;padding:11px 18px;border-radius:999px;box-shadow:0 10px 30px rgba(0,0,0,.45);max-width:calc(100vw - 32px);text-align:center}
 #toast[hidden]{display:none}
+#reload{flex:none;width:34px;min-height:34px;border-radius:999px}#reload svg{width:17px;height:17px}#reload.spin svg{animation:rl .8s linear infinite}@keyframes rl{to{transform:rotate(360deg)}}
 @media (max-width:420px){main{padding-left:max(14px,env(safe-area-inset-left));padding-right:max(14px,env(safe-area-inset-right))}.card{padding:16px 13px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stats.s3{grid-template-columns:repeat(3,minmax(0,1fr))}.stats.s3 .stat{padding:11px}.stats.s3 .stat b{font-size:21px}td{font-size:16px}}
 </style>
-<link rel="preconnect" href="https://firestore.googleapis.com" crossorigin><link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin><link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
+<link rel="preconnect" href="https://firestore.googleapis.com" crossorigin><link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin>
 </head>
 <body>
 <header class="top">
   <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="10" fill="#ff4d5a"/><circle cx="16" cy="16" r="10.5" fill="none" stroke="#fff" stroke-opacity=".35" stroke-width="2" stroke-dasharray="2 3.5"/><path d="M16 9.2c2 2.6 4.7 4.2 4.7 6.6a2.4 2.4 0 0 1-4.1 1.7l.8 3.3h-2.8l.8-3.3a2.4 2.4 0 0 1-4.1-1.7c0-2.4 2.7-4 4.7-6.6z" fill="#fff"/></svg>Poker da Rick</div>
   <span id="sync">Salvato sul dispositivo</span>
+  <button id="reload" class="btn ghost sm ico" data-a="reload" aria-label="Aggiorna la pagina" title="Aggiorna la pagina"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
 </header>
 <main id="view"></main>
 <nav class="tabs" aria-label="Sezioni">
@@ -1158,6 +1160,7 @@ function pickSheet(title,text,avail,act,newAct){sheet(`<h3>${title}</h3><p class
 function amtSheet(title,text,val,act,id,label,quick){sheet(`<h3>${title}</h3><p class="muted">${text}</p><label class="f"><span>Importo (${esc(cur())})</span><input id="amt" inputmode="decimal" value="${esc(String(val).replace('.',','))}" autofocus></label>${quick&&quick.length?`<div class="chips" style="margin-top:10px">${quick.map(v=>`<button class="pchip" data-a="amtSet" data-v="${esc(v)}">${esc(money(v))}</button>`).join('')}</div>`:''}<div class="acts"><button class="btn primary" data-a="${act}" data-id="${esc(id)}">${label}</button><button class="btn ghost" data-a="close">Annulla</button></div>`)}
 function backupJSON(){return JSON.stringify({app:'tavolo-verde',v:1,saved:new Date().toISOString(),main:S,sessions:SESS})}
 const A={
+  reload:async t=>{t.classList.add('spin');t.disabled=true;try{clearTimeout(wT);const t0=Date.now();if(dirty&&!ro)flush();while((writing||dirty)&&!ro&&Date.now()-t0<5000)await new Promise(r=>setTimeout(r,150))}catch(e){}try{const r=navigator.serviceWorker&&await navigator.serviceWorker.getRegistration();if(r)await Promise.race([r.update(),new Promise(ok=>setTimeout(ok,3000))])}catch(e){}location.reload()},
   tab:t=>go(t.dataset.v),
   st:t=>{ST=t.dataset.v;render()},
   stP:t=>playerSheet(t.dataset.id),
@@ -1393,7 +1396,7 @@ window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(VIEW
 window.addEventListener('storage',e=>{if(e.key==='tv-main'&&!mainRef){const n=norm(LS.get('tv-main'));if(n.rev>S.rev){S=n;renderSafe()}}});
 
 /* Gruppo predefinito: chi apre l'app (anche dall'icona in Home) entra subito nel gruppo, senza link */
-const APP_VER='30';
+const APP_VER='31';
 const HOME_FB={"cfg":{"apiKey":"AIzaSyCk9TJ2cyISI24b_Wz1C8AgE_VzbWuJxm4","authDomain":"poker-da-rick.firebaseapp.com","projectId":"poker-da-rick","storageBucket":"poker-da-rick.firebasestorage.app","messagingSenderId":"867018943757","appId":"1:867018943757:web:abd731d81390e694509444"},"group":"poker-da_rick"};
 if(!P.fb&&HOME_FB&&!P.noHome&&location.protocol!=='file:'){P.fb={cfg:HOME_FB.cfg,group:HOME_FB.group};LS.set('tv-prefs',P)}
 if(location.hash.startsWith('#join=')){try{const o=JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(6)))));if(o&&o.cfg&&o.group){P.fb={cfg:o.cfg,group:o.group};LS.set('tv-prefs',P);setTimeout(()=>toast('Collegato al gruppo '+o.group),800)}}catch(e){}try{history.replaceState(null,'',location.pathname+location.search)}catch(e){location.hash=''}}
