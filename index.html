@@ -370,7 +370,7 @@ function commit(noRender,force){if(!force&&!canEdit()){S=norm(LS.get('tv-main'))
 function queueWrite(){if(!mainRef||ro||(FB.on&&!FB.host))return;dirty=true;clearTimeout(wT);wT=setTimeout(flush,600)}
 async function flush(){if(writing||!dirty||!mainRef)return;writing=true;dirty=false;try{await mainRef.set(clone(S))}catch(e){if(e&&e.code==='permission-denied'&&FB.on){dirty=true;setSync('err');setTimeout(flush,8000)}else if(e&&(e.code==='invalid_argument'||e.code==='permission-denied')){ro=true;setSync('ro')}else if(e&&(e.code==='unavailable'||e.code==='resource_exhausted')){dirty=true;setTimeout(flush,1500+Math.random()*1500)}}writing=false;if(dirty&&!ro)flush()}
 function putSess(s){if(sessCol&&!ro)sessCol.doc(s.id).set(clone(s)).catch(()=>toast('Salvataggio online non riuscito: la partita resta su questo dispositivo'))}
-function canEdit(){return!FB.on||FB.host}
+function canEdit(){if(FB.on)return FB.host;if(FB.boot&&!FB.failed)return !!P.wasHost;return true}
 function addDebts(s){(s.res||[]).forEach(r=>(r.pays||[]).forEach(x=>{if(x.m==='Da pagare')S.ledger.push({id:uid(),pid:r.pid,name:r.name,amt:x.amt,what:x.lab+' · '+s.name,date:s.date,paid:null})}))}
 const openDebts=()=>S.ledger.filter(d=>!d.paid);
 function debtsHTML(){const od=openDebts();if(!od.length)return'';return `<div class="card"><h3>Conti aperti <span class="muted small">${esc(money(sum(od,'amt')))} in tutto</span></h3>${od.map(d=>`<div class="prow" style="grid-template-columns:minmax(0,1fr) auto auto"><span>${esc(pname(d.pid)||d.name)}<small>${esc(d.what)} · ${esc(fdate(d.date))}</small></span><b>${esc(money(d.amt))}</b><button class="btn sm" data-a="debtPay" data-id="${esc(d.id)}">Saldato</button></div>`).join('')}</div>`}
@@ -394,7 +394,7 @@ const FB={on:false,host:false,user:null,auth:null,rsvp:null};let FBR={},MEM={},m
 const allEv=()=>S.events.concat(PROP.filter(x=>!S.events.some(e=>e.id===x.id)).map(x=>Object.assign({},x,{prop:true,rsvp:{}})));
 const myUid=()=>FB.user&&FB.user.uid;
 const myClaim=()=>Object.keys(MEM).find(k=>MEM[k]===myUid()&&S.players.some(p=>p.id===k));
-function needWho(){if(!FB.on||FB.host||!FB.user)return false;if(!memLoaded||!mainLoaded)return true;const c=myClaim();if(c&&P.me!==c){P.me=c;LS.set('tv-prefs',P)}return !(P.me&&MEM[P.me]===myUid()&&S.players.some(p=>p.id===P.me))}
+function needWho(){if(!FB.on)return !!(FB.boot&&!FB.failed&&!P.wasHost);if(FB.host||!FB.user)return !FB.user&&!P.wasHost;if(!memLoaded||!mainLoaded)return true;const c=myClaim();if(c&&P.me!==c){P.me=c;LS.set('tv-prefs',P)}return !(P.me&&MEM[P.me]===myUid()&&S.players.some(p=>p.id===P.me))}
 const isMine=pid=>!FB.on||FB.host||(MEM[pid]&&MEM[pid]===myUid());
 function loadScript(src){return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=ko;document.head.appendChild(s)})}
 function parseFbCfg(txt){const o={};['apiKey','authDomain','projectId','storageBucket','messagingSenderId','appId'].forEach(k=>{const m=new RegExp(k+'["\']?\\s*:\\s*["\']([^"\']+)["\']').exec(String(txt||''));if(m)o[k]=m[1]});return o.apiKey&&o.projectId?o:null}
@@ -475,13 +475,13 @@ async function initFb(){
     await new Promise(ok=>{const un=auth.onAuthStateChanged(u=>{un();ok(u)})});
     if(FB.login){const{email,pw,create}=FB.login;FB.login=null;try{if(auth.currentUser&&auth.currentUser.isAnonymous)await auth.signOut();if(create){try{await auth.createUserWithEmailAndPassword(email,pw)}catch(e){if(e&&e.code==='auth/email-already-in-use')await auth.signInWithEmailAndPassword(email,pw);else throw e}}else await auth.signInWithEmailAndPassword(email,pw)}catch(e){toast(authErr(e))}}
     if(!auth.currentUser){try{await auth.signInAnonymously()}catch(e){toast('Accesso anonimo non attivo: attivalo in Firebase → Authentication')}}
-    const setUser=u=>{FB.user=u;FB.host=!!(u&&!u.isAnonymous&&u.email&&(S.hostH?emH(u.email)===S.hostH:S.hostEmail&&u.email.toLowerCase()===String(S.hostEmail).toLowerCase()));if(FB.host&&S.hostEmail){S.hostH=emH(u.email);delete S.hostEmail;setTimeout(()=>commit(true),0)}if(FB.host&&ro){ro=false;setSync('ok')}renderSafe()};
+    const setUser=u=>{FB.user=u;FB.host=!!(u&&!u.isAnonymous&&u.email&&(S.hostH?emH(u.email)===S.hostH:S.hostEmail&&u.email.toLowerCase()===String(S.hostEmail).toLowerCase()));{const wh=FB.host?true:(u&&u.isAnonymous?false:P.wasHost);if(wh!==P.wasHost){P.wasHost=wh;LS.set('tv-prefs',P)}}if(FB.host&&S.hostEmail){S.hostH=emH(u.email);delete S.hostEmail;setTimeout(()=>commit(true),0)}if(FB.host&&ro){ro=false;setSync('ok')}renderSafe()};
     FB.recheck=()=>setUser(auth.currentUser);setUser(auth.currentUser);auth.onAuthStateChanged(setUser);
     const g=String(P.fb.group).replace(/[^A-Za-z0-9_-]/g,'');mainRef=fs.doc('gruppi/'+g+'/club/main');sessCol=fs.collection('gruppi/'+g+'/sessioni');FB.rsvp=fs.collection('gruppi/'+g+'/rsvp',()=>VIEW==='gioco'&&allEv().length?30000:300000);FB.prop=fs.collection('gruppi/'+g+'/proposte',()=>VIEW==='gioco'?30000:300000);FB.prop.onSnapshot(qs=>{try{const t=today();PROP=qs.docs.map(d=>{const x=d.data()||{};return{id:d.id,date:String(x.date||''),time:String(x.time||''),type:x.type==='cash'?'cash':'tour',note:String(x.note||'').slice(0,80),by:String(x.by||''),uid:String(x.uid||'')}}).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x.date));if(FB.host)PROP.filter(x=>x.date<t).forEach(x=>FB.prop.doc(x.id).delete().catch(()=>{}));renderSafe()}catch(err){console.error(err)}});FB.on=true;
     FB.mem=fs.collection('gruppi/'+g+'/membri',()=>needWho()||VIEW==='club'||VIEW==='statistiche'?15000:120000);FB.memSub=FB.mem.onSnapshot(qs=>{try{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(x.uid)m[d.id]=x.uid});MEM=m;memLoaded=true;if(FB.host&&mainLoaded&&S.players.length)Object.keys(m).filter(k=>!S.players.some(p=>p.id===k)).forEach(k=>FB.mem.doc(k).delete().then(()=>{delete MEM[k]}).catch(()=>{}));renderSafe()}catch(err){console.error(err)}});
     FB.rsvp.onSnapshot(qs=>{try{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(!x.pid||(memLoaded&&MEM[x.pid]!==d.id))return;Object.entries(x.ans||{}).forEach(([ev,v])=>{(m[ev]=m[ev]||{})[x.pid]=v})});FBR=m;renderSafe()}catch(err){console.error(err)}},()=>{});
     subscribeRefs();return true;
-  }catch(e){console.error(e);setSync('err');toast('Collegamento a Firebase non riuscito: controlla la configurazione');return false}
+  }catch(e){console.error(e);FB.failed=true;setSync('err');toast('Collegamento al gruppo non riuscito: controlla la connessione');renderSafe();return false}
 }
 async function initDb(){
   if(P.fb&&!(window.claude&&typeof window.claude.use==='function')){await initFb();return}
@@ -910,7 +910,7 @@ function groupSection(){
 let meRO=null;
 function vWho(){
   const pl=S.players;
-  if(!memLoaded||!mainLoaded)return `<div class="card" style="margin-top:24px;text-align:center"><h2>Un attimo…</h2><p class="muted">Sto caricando il gruppo.</p></div>`;
+  if(!FB.on||!memLoaded||!mainLoaded)return `<div class="card" style="margin-top:24px;text-align:center"><h2>Un attimo…</h2><p class="muted">Sto collegando il telefono al gruppo Poker da Rick.</p></div>`;
   return `<div style="margin-top:12px"><h1>Chi sei?</h1><p class="muted">Scegli il tuo nome tra i giocatori del gruppo. <b>Attenzione: una volta scelto resta legato a questo telefono e non potrai cambiarlo.</b> Solo il banco può sbloccarlo.</p>
   <div class="card"><div class="chips">${pl.map(p=>{const taken=MEM[p.id]&&MEM[p.id]!==myUid();return `<button class="pchip" data-a="whoPick" data-id="${esc(p.id)}" ${taken?'disabled':''}>${esc(p.name)}${taken?' · preso':''}</button>`}).join('')||'<span class="muted">Il banco non ha ancora aggiunto i giocatori. Riprova tra poco.</span>'}</div></div>
   <p class="muted small">Il tuo nome non c’è o risulta già preso? Scrivi al banco.</p></div>`}
@@ -1350,11 +1350,12 @@ window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(VIEW
 window.addEventListener('storage',e=>{if(e.key==='tv-main'&&!mainRef){const n=norm(LS.get('tv-main'));if(n.rev>S.rev){S=n;renderSafe()}}});
 
 /* Gruppo predefinito: chi apre l'app (anche dall'icona in Home) entra subito nel gruppo, senza link */
-const APP_VER='24';
+const APP_VER='25';
 const HOME_FB={"cfg":{"apiKey":"AIzaSyCk9TJ2cyISI24b_Wz1C8AgE_VzbWuJxm4","authDomain":"poker-da-rick.firebaseapp.com","projectId":"poker-da-rick","storageBucket":"poker-da-rick.firebasestorage.app","messagingSenderId":"867018943757","appId":"1:867018943757:web:abd731d81390e694509444"},"group":"poker-da_rick"};
 if(!P.fb&&HOME_FB&&!P.noHome&&location.protocol!=='file:'){P.fb={cfg:HOME_FB.cfg,group:HOME_FB.group};LS.set('tv-prefs',P)}
 if(location.hash.startsWith('#join=')){try{const o=JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(6)))));if(o&&o.cfg&&o.group){P.fb={cfg:o.cfg,group:o.group};LS.set('tv-prefs',P);setTimeout(()=>toast('Collegato al gruppo '+o.group),800)}}catch(e){}try{history.replaceState(null,'',location.pathname+location.search)}catch(e){location.hash=''}}
 const h0=location.hash.slice(1);if(VIEWS.includes(h0))VIEW=h0;
+if(P.fb&&!(window.claude&&typeof window.claude.use==='function')){FB.boot=true;setSync('wait')}
 render();
 setInterval(()=>tick(false),250);
 initDb();
