@@ -366,8 +366,8 @@ function onSess(qs){
 }
 const FB={on:false,host:false,user:null,auth:null,rsvp:null};let FBR={},MEM={},memLoaded=false;
 const myUid=()=>FB.user&&FB.user.uid;
-const myClaim=()=>Object.keys(MEM).find(k=>MEM[k]===myUid());
-function needWho(){if(!FB.on||FB.host||!FB.user)return false;if(!memLoaded)return true;const c=myClaim();if(c&&P.me!==c){P.me=c;LS.set('tv-prefs',P)}return !(P.me&&MEM[P.me]===myUid())}
+const myClaim=()=>Object.keys(MEM).find(k=>MEM[k]===myUid()&&S.players.some(p=>p.id===k));
+function needWho(){if(!FB.on||FB.host||!FB.user)return false;if(!memLoaded||!mainLoaded)return true;const c=myClaim();if(c&&P.me!==c){P.me=c;LS.set('tv-prefs',P)}return !(P.me&&MEM[P.me]===myUid()&&S.players.some(p=>p.id===P.me))}
 const isMine=pid=>!FB.on||FB.host||(MEM[pid]&&MEM[pid]===myUid());
 function loadScript(src){return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=ko;document.head.appendChild(s)})}
 function parseFbCfg(txt){const o={};['apiKey','authDomain','projectId','storageBucket','messagingSenderId','appId'].forEach(k=>{const m=new RegExp(k+'["\']?\\s*:\\s*["\']([^"\']+)["\']').exec(String(txt||''));if(m)o[k]=m[1]});return o.apiKey&&o.projectId?o:null}
@@ -445,7 +445,7 @@ async function initFb(){
     const setUser=u=>{FB.user=u;FB.host=!!(u&&!u.isAnonymous&&u.email&&(S.hostH?emH(u.email)===S.hostH:S.hostEmail&&u.email.toLowerCase()===String(S.hostEmail).toLowerCase()));if(FB.host&&S.hostEmail){S.hostH=emH(u.email);delete S.hostEmail;setTimeout(()=>commit(true),0)}if(FB.host&&ro){ro=false;setSync('ok')}renderSafe()};
     FB.recheck=()=>setUser(auth.currentUser);setUser(auth.currentUser);auth.onAuthStateChanged(setUser);
     const g=String(P.fb.group).replace(/[^A-Za-z0-9_-]/g,'');mainRef=fs.doc('gruppi/'+g+'/club/main');sessCol=fs.collection('gruppi/'+g+'/sessioni');FB.rsvp=fs.collection('gruppi/'+g+'/rsvp',()=>VIEW==='gioco'&&S.events.length?30000:300000);FB.on=true;
-    FB.mem=fs.collection('gruppi/'+g+'/membri',()=>needWho()||VIEW==='club'||VIEW==='statistiche'?15000:120000);FB.memSub=FB.mem.onSnapshot(qs=>{try{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(x.uid)m[d.id]=x.uid});MEM=m;memLoaded=true;renderSafe()}catch(err){console.error(err)}});
+    FB.mem=fs.collection('gruppi/'+g+'/membri',()=>needWho()||VIEW==='club'||VIEW==='statistiche'?15000:120000);FB.memSub=FB.mem.onSnapshot(qs=>{try{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(x.uid)m[d.id]=x.uid});MEM=m;memLoaded=true;if(FB.host&&mainLoaded&&S.players.length)Object.keys(m).filter(k=>!S.players.some(p=>p.id===k)).forEach(k=>FB.mem.doc(k).delete().then(()=>{delete MEM[k]}).catch(()=>{}));renderSafe()}catch(err){console.error(err)}});
     FB.rsvp.onSnapshot(qs=>{try{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(!x.pid||(memLoaded&&MEM[x.pid]!==d.id))return;Object.entries(x.ans||{}).forEach(([ev,v])=>{(m[ev]=m[ev]||{})[x.pid]=v})});FBR=m;renderSafe()}catch(err){console.error(err)}},()=>{});
     subscribeRefs();return true;
   }catch(e){console.error(e);setSync('err');toast('Collegamento a Firebase non riuscito: controlla la configurazione');return false}
