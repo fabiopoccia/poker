@@ -340,11 +340,11 @@ SESS.sort(bySort);
 let mainRef=null,sessCol=null,ro=false,syncSt='local',wT=null,writing=false,dirty=false,mainLoaded=false,migrate=false;
 const SYNC={local:'Salvato sul dispositivo',wait:'Collegamento…',ok:'Sincronizzato',slow:'Offline · dati locali',err:'Sync non riuscita',ro:'Sola lettura'};
 function setSync(s){syncSt=s;const el=$('#sync');if(el)el.textContent=SYNC[s]||''}
-function commit(noRender,force){if(!force&&!canEdit()){S=norm(LS.get('tv-main'));toast('Solo il banco può modificare: inserisci il PIN nella scheda Club');render();return}S.rev=Math.max(Date.now(),(S.rev||0)+1);S.by=CID;LS.set('tv-main',S);queueWrite();if(!noRender)render()}
+function commit(noRender,force){if(!force&&!canEdit()){S=norm(LS.get('tv-main'));toast('Solo il banco può modificare: entra come banco nella scheda Club');render();return}S.rev=Math.max(Date.now(),(S.rev||0)+1);S.by=CID;LS.set('tv-main',S);queueWrite();if(!noRender)render()}
 function queueWrite(){if(!mainRef||ro)return;dirty=true;clearTimeout(wT);wT=setTimeout(flush,600)}
 async function flush(){if(writing||!dirty||!mainRef)return;writing=true;dirty=false;try{await mainRef.set(clone(S))}catch(e){if(e&&(e.code==='invalid_argument'||e.code==='permission-denied')){ro=true;setSync('ro')}else if(e&&(e.code==='unavailable'||e.code==='resource_exhausted')){dirty=true;setTimeout(flush,1500+Math.random()*1500)}}writing=false;if(dirty&&!ro)flush()}
 function putSess(s){if(sessCol&&!ro)sessCol.doc(s.id).set(clone(s)).catch(()=>toast('Salvataggio online non riuscito: la partita resta su questo dispositivo'))}
-function canEdit(){return!(FB.on&&!P.host)}
+function canEdit(){return!FB.on||FB.host}
 function addDebts(s){(s.res||[]).forEach(r=>(r.pays||[]).forEach(x=>{if(x.m==='Da pagare')S.ledger.push({id:uid(),pid:r.pid,name:r.name,amt:x.amt,what:x.lab+' · '+s.name,date:s.date,paid:null})}))}
 const openDebts=()=>S.ledger.filter(d=>!d.paid);
 function debtsHTML(){const od=openDebts();if(!od.length)return'';return `<div class="card"><h3>Conti aperti <span class="muted small">${esc(money(sum(od,'amt')))} in tutto</span></h3>${od.map(d=>`<div class="prow" style="grid-template-columns:minmax(0,1fr) auto auto"><span>${esc(pname(d.pid)||d.name)}<small>${esc(d.what)} · ${esc(fdate(d.date))}</small></span><b>${esc(money(d.amt))}</b><button class="btn sm" data-a="debtPay" data-id="${esc(d.id)}">Saldato</button></div>`).join('')}</div>`}
@@ -364,9 +364,28 @@ function onSess(qs){
   if(!fc)migrate=false;
   SESS=qs.docs.map(x=>x.data()).filter(okSess).map(clone).sort(bySort);LS.set('tv-sess',SESS);renderSafe();
 }
-const FB={on:false};
+const FB={on:false,host:false,user:null,auth:null,rsvp:null};let FBR={};
 function loadScript(src){return new Promise((ok,ko)=>{const s=document.createElement('script');s.src=src;s.onload=ok;s.onerror=ko;document.head.appendChild(s)})}
 function parseFbCfg(txt){const o={};['apiKey','authDomain','projectId','storageBucket','messagingSenderId','appId'].forEach(k=>{const m=new RegExp(k+'["\']?\\s*:\\s*["\']([^"\']+)["\']').exec(String(txt||''));if(m)o[k]=m[1]});return o.apiKey&&o.projectId?o:null}
+const authErr=e=>{const c=e&&e.code||'';return c.includes('wrong-password')||c.includes('invalid-credential')?'Email o password sbagliate':c.includes('weak-password')?'La password deve avere almeno 6 caratteri':c.includes('operation-not-allowed')?'Attiva Email/Password e Anonimo in Firebase → Authentication':c.includes('invalid-email')?'Email non valida':'Accesso non riuscito'};
+const rsvpOf=e=>Object.assign({},e.rsvp||{},FBR[e.id]||{});
+const rulesTxt=em=>`rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /gruppi/{g}/club/{d} {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.token.email == "${em}";
+    }
+    match /gruppi/{g}/sessioni/{d} {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.token.email == "${em}";
+    }
+    match /gruppi/{g}/rsvp/{uid} {
+      allow read: if true;
+      allow write: if request.auth != null && request.auth.uid == uid;
+    }
+  }
+}`;
 const pinHash=(pin,g)=>{let h=2166136261;for(const c of 'tv|'+g+'|'+pin){h^=c.codePointAt(0);h=Math.imul(h,16777619)>>>0}return h.toString(36)};
 function subscribeRefs(){
   setSync('wait');
@@ -381,9 +400,17 @@ function subscribeRefs(){
 async function initFb(){
   if(!P.fb||!P.fb.cfg||!P.fb.group)return false;
   try{
-    if(!window.firebase){await loadScript('https://cdn.jsdelivr.net/npm/firebase@10.14.1/firebase-app-compat.js');await loadScript('https://cdn.jsdelivr.net/npm/firebase@10.14.1/firebase-firestore-compat.js')}
+    if(!window.firebase){const V='https://cdn.jsdelivr.net/npm/firebase@10.14.1/';await loadScript(V+'firebase-app-compat.js');await loadScript(V+'firebase-auth-compat.js');await loadScript(V+'firebase-firestore-compat.js')}
     const app=firebase.apps&&firebase.apps.length?firebase.app():firebase.initializeApp(P.fb.cfg);const fs=app.firestore();try{await fs.enablePersistence({synchronizeTabs:true})}catch(e){}
-    const g=String(P.fb.group).replace(/[^A-Za-z0-9_-]/g,'');mainRef=fs.doc('gruppi/'+g+'/club/main');sessCol=fs.collection('gruppi/'+g+'/sessioni');FB.on=true;subscribeRefs();return true;
+    const auth=FB.auth=app.auth();
+    await new Promise(ok=>{const un=auth.onAuthStateChanged(u=>{un();ok(u)})});
+    if(FB.login){const{email,pw,create}=FB.login;FB.login=null;try{if(auth.currentUser&&auth.currentUser.isAnonymous)await auth.signOut();if(create){try{await auth.createUserWithEmailAndPassword(email,pw)}catch(e){if(e&&e.code==='auth/email-already-in-use')await auth.signInWithEmailAndPassword(email,pw);else throw e}}else await auth.signInWithEmailAndPassword(email,pw)}catch(e){toast(authErr(e))}}
+    if(!auth.currentUser){try{await auth.signInAnonymously()}catch(e){toast('Accesso anonimo non attivo: attivalo in Firebase → Authentication')}}
+    const setUser=u=>{FB.user=u;FB.host=!!(u&&!u.isAnonymous&&u.email&&S.hostEmail&&u.email.toLowerCase()===String(S.hostEmail).toLowerCase());if(FB.host&&ro){ro=false;setSync('ok')}renderSafe()};
+    setUser(auth.currentUser);auth.onAuthStateChanged(setUser);
+    const g=String(P.fb.group).replace(/[^A-Za-z0-9_-]/g,'');mainRef=fs.doc('gruppi/'+g+'/club/main');sessCol=fs.collection('gruppi/'+g+'/sessioni');FB.rsvp=fs.collection('gruppi/'+g+'/rsvp');FB.on=true;
+    FB.rsvp.onSnapshot(qs=>{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(!x.pid)return;Object.entries(x.ans||{}).forEach(([ev,v])=>{(m[ev]=m[ev]||{})[x.pid]=v})});FBR=m;renderSafe()},()=>{});
+    subscribeRefs();return true;
   }catch(e){console.error(e);setSync('err');toast('Collegamento a Firebase non riuscito: controlla la configurazione');return false}
 }
 async function initDb(){
@@ -521,7 +548,7 @@ function render(){
 /* home */
 function eventsHTML(){const up=S.events.filter(e=>e.date>=today()).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
   return `<div class="row between" style="margin-top:26px"><h2 style="margin:0">Prossime serate</h2><button class="btn sm" data-a="evNew">+ Nuova serata</button></div>
-  ${up.length?`<div class="list" style="margin-top:12px">${up.map(e=>{const r=e.rsvp||{},yes=Object.keys(r).filter(k=>r[k]==='si'),mb=Object.keys(r).filter(k=>r[k]==='forse'),no=Object.keys(r).filter(k=>r[k]==='no'),my=P.me&&r[P.me];
+  ${up.length?`<div class="list" style="margin-top:12px">${up.map(e=>{const r=rsvpOf(e),yes=Object.keys(r).filter(k=>r[k]==='si'),mb=Object.keys(r).filter(k=>r[k]==='forse'),no=Object.keys(r).filter(k=>r[k]==='no'),my=P.me&&r[P.me];
     return `<div class="card ev"><div class="row between"><div><b>${esc(new Date(e.date+'T12:00').toLocaleDateString('it-IT',{weekday:'long',day:'numeric',month:'long'}))}${e.time?' · '+esc(e.time):''}</b><div class="muted small">${e.type==='cash'?'Cash game':'Torneo'}${e.note?' · '+esc(e.note):''}</div></div><span class="badge">${yes.length} ci sono</span></div>
     <div class="row" style="gap:6px;margin-top:10px">${yes.map(k=>av(pname(k),'sm')).join('')}${mb.length?`<span class="muted small">${mb.length} forse</span>`:''}${no.length?`<span class="muted small">· ${no.length} no</span>`:''}</div>
     ${P.me?`<div class="seg seg3" style="margin-top:12px">${[['si','Ci sono'],['forse','Forse'],['no','Non ci sono']].map(([k,t])=>`<button data-a="rsvp" data-e="${esc(e.id)}" data-id="${esc(P.me)}" data-v="${k}" aria-pressed="${my===k}">${t}</button>`).join('')}</div>`:''}
@@ -907,14 +934,14 @@ function vHist(){
 const sfld=(label,key,val,extra='')=>`<label class="f"><span>${label}</span><input data-s="${key}" value="${esc(val)}" ${extra}></label>`;
 function fbSection(){
   if(window.claude&&typeof window.claude.use==='function'&&mainRef&&!FB.on)return `<section class="card"><h3>Condivisione</h3><p class="muted">Qui l’app gira dentro Claude: i dati sono già sincronizzati con il tuo account. Per condividerla con gli amici usa la versione installabile collegata a Firebase.</p></section>`;
-  if(!P.fb)return `<section class="card"><h3>Condivisione online (Firebase)</h3><p class="muted">Collega un database Firebase gratuito: tutti vedono timer, classifica e storico dal proprio telefono, e solo chi ha il PIN del banco può modificare.</p>
+  if(!P.fb)return `<section class="card"><h3>Condivisione online (Firebase)</h3><p class="muted">Collega un database Firebase gratuito: tutti vedono timer, classifica e storico dal proprio telefono. Modifica solo il banco, che entra con email e password; gli altri non devono registrarsi.</p>
     <label class="f"><span>Configurazione Firebase (incolla il blocco firebaseConfig)</span><textarea id="fbCfg" placeholder="const firebaseConfig = { apiKey: ..., projectId: ... }"></textarea></label>
-    <div class="g2" style="margin-top:10px"><label class="f"><span>Nome del gruppo</span><input id="fbGroup" maxlength="40" placeholder="es. poker-venerdi"></label><label class="f"><span>PIN del banco</span><input id="fbPin" inputmode="numeric" maxlength="8" placeholder="almeno 4 cifre"></label></div>
+    <div class="g2" style="margin-top:10px"><label class="f"><span>Nome del gruppo</span><input id="fbGroup" maxlength="40" placeholder="es. poker-venerdi"></label><label class="f"><span>Email del banco</span><input id="fbEmail" type="email" autocomplete="email" placeholder="la tua email"></label><label class="f"><span>Password del banco</span><input id="fbPw" type="password" autocomplete="new-password" placeholder="almeno 6 caratteri"></label></div>
     <div class="row" style="margin-top:12px"><button class="btn primary sm" data-a="fbOn">Attiva la condivisione</button></div>
     <h3 style="margin-top:20px">Ti hanno invitato?</h3><p class="muted small">Incolla il link o il codice di invito che ti hanno mandato.</p><div class="addrow"><input id="joinCode" placeholder="Link o codice di invito"><button class="btn sm" data-a="fbJoin">Entra nel gruppo</button></div></section>`;
   const code=btoa(unescape(encodeURIComponent(JSON.stringify(P.fb)))),link=location.protocol==='file:'?code:location.origin+location.pathname+'#join='+code;
-  return `<section class="card"><h3>Condivisione online (Firebase)</h3><p class="muted">Gruppo <b style="color:var(--ink)">${esc(P.fb.group)}</b> · ${P.host?'su questo telefono sei il banco e puoi modificare.':'su questo telefono puoi solo guardare.'}</p>
-    <div class="row" style="margin-top:10px"><button class="btn sm primary" data-a="fbInvite" data-v="${esc(link)}">${location.protocol==='file:'?'Copia codice di invito':'Copia link di invito'}</button>${P.host?'<button class="btn ghost sm" data-a="fbLeaveHost">Esci dal banco</button>':'<button class="btn sm" data-a="fbHost">Entra come banco</button>'}<button class="btn danger sm" data-a="fbOff">Scollega</button></div>
+  return `<section class="card"><h3>Condivisione online (Firebase)</h3><p class="muted">Gruppo <b style="color:var(--ink)">${esc(P.fb.group)}</b> · ${FB.host?'sei entrato come banco ('+esc(FB.user.email)+') e puoi modificare.':FB.user?'su questo telefono puoi guardare e rispondere alle serate.':'collegamento in corso…'}</p>
+    <div class="row" style="margin-top:10px"><button class="btn sm primary" data-a="fbInvite" data-v="${esc(link)}">${location.protocol==='file:'?'Copia codice di invito':'Copia link di invito'}</button>${FB.host?'<button class="btn ghost sm" data-a="fbLeaveHost">Esci dal banco</button><button class="btn ghost sm" data-a="fbRules">Regole di sicurezza</button>':'<button class="btn sm" data-a="fbHost">Entra come banco</button>'}<button class="btn danger sm" data-a="fbOff">Scollega</button></div>
     <p class="hint">${location.protocol==='file:'?'Stai usando il file HTML: copi un codice di invito. Gli altri aprono lo stesso file e lo incollano in Club, in “Ti hanno invitato?”.':'Manda il link nel gruppo WhatsApp: chi lo apre entra nel gruppo con i dati condivisi.'}</p></section>`;
 }
 function vClub(){
@@ -1072,9 +1099,9 @@ const A={
   debtPay:t=>{const d=S.ledger.find(x=>x.id===t.dataset.id);if(!d)return;if(!t.dataset.m)return methodSheet('Saldo · '+esc(pname(d.pid)||d.name),esc(money(d.amt))+' · '+esc(d.what),'debtPay',d.id);d.paid={t:Date.now(),m:t.dataset.m};closeSheet();commit();toast('Saldato con '+t.dataset.m)},
   evNew:()=>sheet(`<h3>Nuova serata</h3><div class="g2"><label class="f"><span>Data</span><input type="date" id="evDate" value="${today()}"></label><label class="f"><span>Ora</span><input type="time" id="evTime" value="21:00"></label></div><label class="f" style="margin-top:10px"><span>Tipo</span><select id="evType"><option value="tour">Torneo</option><option value="cash">Cash game</option></select></label><label class="f" style="margin-top:10px"><span>Nota</span><input id="evNote" maxlength="80" placeholder="es. da Fabio, buy-in 20 €"></label><div class="acts"><button class="btn primary" data-a="evNewOk">Crea</button><button class="btn ghost" data-a="close">Annulla</button></div>`),
   evNewOk:()=>{const d=$('#evDate').value;if(!d)return toast('Scegli una data');S.events.push({id:uid(),date:d,time:$('#evTime').value||'',type:$('#evType').value,note:String($('#evNote').value||'').trim().slice(0,80),rsvp:{}});closeSheet();commit();toast('Serata creata: chiedete chi c’è')},
-  rsvp:t=>{const e=S.events.find(x=>x.id===t.dataset.e);if(!e)return;e.rsvp=e.rsvp||{};e.rsvp[t.dataset.id]=t.dataset.v;commit(!$('#sheet').hidden,true);if(!$('#sheet').hidden&&TMP&&TMP.redraw)TMP.redraw()},
-  evRsvp:t=>{const id=t.dataset.e;TMP={redraw:()=>{const e=S.events.find(x=>x.id===id);if(!e)return closeSheet();sheet(`<h3>Chi c’è?</h3><p class="muted">Segna la risposta di ognuno.</p><div class="list">${S.players.map(p=>{const v=(e.rsvp||{})[p.id];return `<div class="payl" style="grid-template-columns:minmax(0,1fr) auto"><span class="row" style="gap:8px;flex-wrap:nowrap">${av(p.name,'sm')}${esc(p.name)}</span><div class="seg seg3">${[['si','Sì'],['forse','Forse'],['no','No']].map(([k,tt])=>`<button data-a="rsvp" data-e="${esc(id)}" data-id="${esc(p.id)}" data-v="${k}" aria-pressed="${v===k}">${tt}</button>`).join('')}</div></div>`}).join('')}</div><div class="acts"><button class="btn ghost" data-a="close">Chiudi</button></div>`)}};TMP.redraw()},
-  evStart:t=>{const e=S.events.find(x=>x.id===t.dataset.e);if(!e)return;if(S.live)return toast('C’è già una partita in corso');const yes=Object.keys(e.rsvp||{}).filter(k=>e.rsvp[k]==='si'&&S.players.some(p=>p.id===k));D=e.type==='cash'?cashDraft():tourDraft();if(yes.length)D.sel=yes;D.date=e.date;if(D.type==='tour'){regen(D,true);if(D.payAuto)applyAuto(D,D.sel.length)}render();window.scrollTo(0,0)},
+  rsvp:t=>{const e=S.events.find(x=>x.id===t.dataset.e);if(!e)return;if(FB.on&&!FB.host){if(t.dataset.id!==P.me)return toast('Puoi rispondere solo per te');if(!FB.user)return toast('Connessione in corso, riprova');(FBR[e.id]=FBR[e.id]||{})[P.me]=t.dataset.v;FB.rsvp.doc(FB.user.uid).set({pid:P.me,name:pname(P.me),ans:{[e.id]:t.dataset.v}},{merge:true}).catch(()=>toast('Risposta non salvata'));if(!$('#sheet').hidden&&TMP&&TMP.redraw)TMP.redraw();else render();return}e.rsvp=e.rsvp||{};e.rsvp[t.dataset.id]=t.dataset.v;commit(!$('#sheet').hidden,true);if(!$('#sheet').hidden&&TMP&&TMP.redraw)TMP.redraw()},
+  evRsvp:t=>{const id=t.dataset.e;TMP={redraw:()=>{const e=S.events.find(x=>x.id===id);if(!e)return closeSheet();sheet(`<h3>Chi c’è?</h3><p class="muted">Segna la risposta di ognuno.</p><div class="list">${S.players.map(p=>{const v=rsvpOf(e)[p.id];return `<div class="payl" style="grid-template-columns:minmax(0,1fr) auto"><span class="row" style="gap:8px;flex-wrap:nowrap">${av(p.name,'sm')}${esc(p.name)}</span><div class="seg seg3">${[['si','Sì'],['forse','Forse'],['no','No']].map(([k,tt])=>`<button data-a="rsvp" data-e="${esc(id)}" data-id="${esc(p.id)}" data-v="${k}" aria-pressed="${v===k}">${tt}</button>`).join('')}</div></div>`}).join('')}</div><div class="acts"><button class="btn ghost" data-a="close">Chiudi</button></div>`)}};TMP.redraw()},
+  evStart:t=>{const e=S.events.find(x=>x.id===t.dataset.e);if(!e)return;if(S.live)return toast('C’è già una partita in corso');const rr=rsvpOf(e),yes=Object.keys(rr).filter(k=>rr[k]==='si'&&S.players.some(p=>p.id===k));D=e.type==='cash'?cashDraft():tourDraft();if(yes.length)D.sel=yes;D.date=e.date;if(D.type==='tour'){regen(D,true);if(D.payAuto)applyAuto(D,D.sel.length)}render();window.scrollTo(0,0)},
   evDel:t=>{S.events=S.events.filter(x=>x.id!==t.dataset.e);commit()},
   stSave:()=>sheet(`<h3>Salva la struttura</h3><label class="f"><span>Nome</span><input id="stName" maxlength="40" placeholder="es. Torneo veloce 2 h" autofocus></label><div class="acts"><button class="btn primary" data-a="stSaveOk">Salva</button><button class="btn ghost" data-a="close">Annulla</button></div>`),
   stSaveOk:()=>{const n=String($('#stName').value||'').trim().slice(0,40);if(!n)return toast('Dai un nome alla struttura');const id=uid();S.structs.push({id,name:n,levels:clone(D.levels)});D.locked=id;closeSheet();commit();toast('Struttura salvata')},
@@ -1082,14 +1109,16 @@ const A={
   stDel:t=>{S.structs=S.structs.filter(x=>x.id!==t.dataset.id);commit()},
   img:async t=>{const s=SESS.find(x=>x.id===t.dataset.id);if(!s)return;toast('Preparo l’immagine…');const c=await resultImage(s),url=c.toDataURL('image/png');TMP={canvas:c,name:s.name,redraw:()=>{}};sheet(`<h3>Immagine per WhatsApp</h3><p class="muted">Tieni premuto sull’immagine per salvarla o condividerla.</p><img src="${url}" alt="Risultati di ${esc(s.name)}" style="width:100%;border-radius:16px;margin-top:8px;display:block">${TOP&&navigator.canShare?'<div class="acts"><button class="btn primary" data-a="imgShare">Condividi</button></div>':''}<div class="acts"><button class="btn ghost" data-a="close">Chiudi</button></div>`)},
   imgShare:()=>{TMP.canvas.toBlob(b=>{const f=new File([b],'risultati.png',{type:'image/png'});try{if(navigator.canShare({files:[f]}))navigator.share({files:[f],title:TMP.name}).catch(()=>{});else toast('Condivisione non disponibile: tieni premuto sull’immagine')}catch(e){toast('Tieni premuto sull’immagine per salvarla')}})},
-  fbOn:async()=>{const cfg=parseFbCfg($('#fbCfg').value),g=String($('#fbGroup').value||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40),pin=String($('#fbPin').value||'').trim();if(!cfg)return toast('Configurazione non riconosciuta: servono almeno apiKey e projectId');if(!g)return toast('Scegli un nome per il gruppo');if(pin.length<4)return toast('Il PIN deve avere almeno 4 cifre');P.fb={cfg,group:g};P.host=true;LS.set('tv-prefs',P);S.pinH=pinHash(pin,g);commit(true,true);toast('Collego il gruppo…');if(await initFb()){render();toast('Condivisione attiva')}},
+  fbOn:async()=>{const cfg=parseFbCfg($('#fbCfg').value),g=String($('#fbGroup').value||'').trim().toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9_-]+/g,'-').replace(/^-+|-+$/g,'').slice(0,40),email=String($('#fbEmail').value||'').trim().toLowerCase(),pw=String($('#fbPw').value||'');if(!cfg)return toast('Configurazione non riconosciuta: servono almeno apiKey e projectId');if(!g)return toast('Scegli un nome per il gruppo');if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))return toast('Inserisci la tua email');if(pw.length<6)return toast('La password deve avere almeno 6 caratteri');P.fb={cfg,group:g};LS.set('tv-prefs',P);S.hostEmail=email;commit(true,true);FB.login={email,pw,create:true};toast('Collego il gruppo…');if(await initFb()){render();if(FB.host){A.fbRules();toast('Condivisione attiva')}}},
+  fbRules:()=>{const r=rulesTxt(S.hostEmail||'');TMP={rules:r,redraw:()=>{}};sheet(`<h3>Regole di sicurezza</h3><p class="muted">Copia queste regole in Firebase → Firestore Database → Regole, poi tocca Pubblica. Così solo tu puoi modificare partite e storico, e ognuno solo le proprie risposte alle serate.</p><textarea readonly style="min-height:220px;font:12px/1.4 ui-monospace,monospace">${esc(r)}</textarea><div class="acts"><button class="btn primary" data-a="fbRulesCopy">Copia le regole</button><button class="btn ghost" data-a="close">Chiudi</button></div>`)},
+  fbRulesCopy:()=>{try{navigator.clipboard.writeText(TMP.rules).then(()=>toast('Regole copiate'),()=>toast('Seleziona il testo e copialo'))}catch(e){toast('Seleziona il testo e copialo')}},
   fbInvite:t=>{const l=t.dataset.v;try{navigator.clipboard.writeText(l).then(()=>toast('Invito copiato: mandalo nel gruppo'),()=>sheet(`<h3>Link di invito</h3><textarea readonly>${esc(l)}</textarea><div class="acts"><button class="btn ghost" data-a="close">Chiudi</button></div>`))}catch(e){sheet(`<h3>Link di invito</h3><textarea readonly>${esc(l)}</textarea><div class="acts"><button class="btn ghost" data-a="close">Chiudi</button></div>`)}},
-  fbJoin:async()=>{let c=String($('#joinCode').value||'').trim();const i=c.indexOf('#join=');if(i>=0)c=c.slice(i+6);let o=null;try{o=JSON.parse(decodeURIComponent(escape(atob(c))))}catch(e){}if(!o||!o.cfg||!o.group)return toast('Codice di invito non valido');P.fb={cfg:o.cfg,group:o.group};P.host=false;LS.set('tv-prefs',P);toast('Collego il gruppo…');if(await initFb()){render();toast('Sei nel gruppo '+o.group)}},
-  fbHost:()=>sheet(`<h3>Entra come banco</h3><label class="f"><span>PIN del banco</span><input id="hostPin" inputmode="numeric" maxlength="8" autofocus></label><div class="acts"><button class="btn primary" data-a="fbHostOk">Entra</button><button class="btn ghost" data-a="close">Annulla</button></div>`),
-  fbHostOk:()=>{if(pinHash(String($('#hostPin').value||'').trim(),P.fb.group)!==S.pinH)return toast('PIN sbagliato');P.host=true;LS.set('tv-prefs',P);closeSheet();render();toast('Ora puoi modificare')},
-  fbLeaveHost:()=>{P.host=false;LS.set('tv-prefs',P);render()},
+  fbJoin:async()=>{let c=String($('#joinCode').value||'').trim();const i=c.indexOf('#join=');if(i>=0)c=c.slice(i+6);let o=null;try{o=JSON.parse(decodeURIComponent(escape(atob(c))))}catch(e){}if(!o||!o.cfg||!o.group)return toast('Codice di invito non valido');P.fb={cfg:o.cfg,group:o.group};LS.set('tv-prefs',P);toast('Collego il gruppo…');if(await initFb()){render();toast('Sei nel gruppo '+o.group)}},
+  fbHost:()=>sheet(`<h3>Entra come banco</h3><label class="f"><span>Email</span><input id="hostEmail" type="email" autocomplete="email" value="${esc(S.hostEmail||'')}"></label><label class="f" style="margin-top:10px"><span>Password</span><input id="hostPw" type="password" autocomplete="current-password" autofocus></label><div class="acts"><button class="btn primary" data-a="fbHostOk">Entra</button><button class="btn ghost" data-a="close">Annulla</button></div>`),
+  fbHostOk:async()=>{const a=FB.auth;if(!a)return toast('Connessione in corso, riprova');const em=String($('#hostEmail').value||'').trim().toLowerCase(),pw=String($('#hostPw').value||'');try{if(a.currentUser&&a.currentUser.isAnonymous)await a.signOut();await a.signInWithEmailAndPassword(em,pw);closeSheet();toast(FB.host?'Ora puoi modificare':'Accesso fatto, ma questa non è l’email del banco')}catch(e){toast(authErr(e));if(!a.currentUser)a.signInAnonymously().catch(()=>{})}},
+  fbLeaveHost:async()=>{const a=FB.auth;if(!a)return;await a.signOut();try{await a.signInAnonymously()}catch(e){}render();toast('Sei uscito dal banco')},
   fbOff:()=>confirmSheet('Scollegare il gruppo?','Questo telefono smette di sincronizzarsi. I dati online restano dove sono.','fbOffOk',null,'Scollega'),
-  fbOffOk:()=>{P.fb=null;P.host=false;LS.set('tv-prefs',P);location.reload()},
+  fbOffOk:async()=>{try{FB.auth&&await FB.auth.signOut()}catch(e){}P.fb=null;LS.set('tv-prefs',P);location.reload()},
   seatDraw:()=>{const L=S.live;drawSeats(L,liveIds(L));commit();toast('Posti sorteggiati')},
   seatMove:t=>{const L=S.live,[tb,st]=t.dataset.v.split('|').map(Number);L.seats[t.dataset.id]={t:tb,s:st};commit()},
   btnNext:t=>{const L=S.live,tb=+t.dataset.v,{m}=tablesOf(L),seats=(m[tb]||[]).map(x=>x.s);if(!seats.length)return;const cur=L.btn[tb]||0,nx=seats.find(s=>s>cur)||seats[0];L.btn[tb]=nx;commit()},
@@ -1228,7 +1257,7 @@ document.addEventListener('visibilitychange',()=>{if(document.visibilityState===
 window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(VIEWS.includes(v)&&v!==VIEW){VIEW=v;render()}});
 window.addEventListener('storage',e=>{if(e.key==='tv-main'&&!mainRef){const n=norm(LS.get('tv-main'));if(n.rev>S.rev){S=n;renderSafe()}}});
 
-if(location.hash.startsWith('#join=')){try{const o=JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(6)))));if(o&&o.cfg&&o.group){P.fb={cfg:o.cfg,group:o.group};P.host=false;LS.set('tv-prefs',P);setTimeout(()=>toast('Collegato al gruppo '+o.group),800)}}catch(e){}try{history.replaceState(null,'',location.pathname+location.search)}catch(e){location.hash=''}}
+if(location.hash.startsWith('#join=')){try{const o=JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(6)))));if(o&&o.cfg&&o.group){P.fb={cfg:o.cfg,group:o.group};LS.set('tv-prefs',P);setTimeout(()=>toast('Collegato al gruppo '+o.group),800)}}catch(e){}try{history.replaceState(null,'',location.pathname+location.search)}catch(e){location.hash=''}}
 const h0=location.hash.slice(1);if(VIEWS.includes(h0))VIEW=h0;
 render();
 setInterval(()=>tick(false),250);
