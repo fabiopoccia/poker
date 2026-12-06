@@ -480,16 +480,44 @@ function restDb(projectId){
   col.pokes=[];doc.onChange=()=>col.pokes.forEach(f=>f());
   return{doc,collection:(p,every)=>col(p,every||(()=>300000))};
 }
+/* Firebase Auth via REST: sostituisce l'SDK Auth, che nelle app aggiunte alla schermata Home di iPhone può restare bloccato */
+function restAuth(cfg){
+  const key=cfg.apiKey,K='tv-auth:'+key,SDK='firebase:authUser:'+key+':[DEFAULT]',IT='https://identitytoolkit.googleapis.com/v1/accounts:';
+  let cur=null,rt=null,tok=null,exp=0,refreshing=null;const ls=[];
+  const mk=(uid,email,anon)=>({uid,email:email||null,isAnonymous:!!anon,getIdToken:()=>token()});
+  const save=()=>{try{if(cur)localStorage.setItem(K,JSON.stringify({uid:cur.uid,email:cur.email,anon:cur.isAnonymous,rt,tok,exp}));else localStorage.removeItem(K)}catch(e){}};
+  const emit=()=>ls.slice().forEach(f=>{try{f(cur)}catch(e){console.error(e)}});
+  const ERR={EMAIL_EXISTS:'email-already-in-use',INVALID_PASSWORD:'invalid-credential',INVALID_LOGIN_CREDENTIALS:'invalid-credential',EMAIL_NOT_FOUND:'invalid-credential',WEAK_PASSWORD:'weak-password',OPERATION_NOT_ALLOWED:'operation-not-allowed',ADMIN_ONLY_OPERATION:'operation-not-allowed',INVALID_EMAIL:'invalid-email',MISSING_PASSWORD:'invalid-credential'};
+  async function post(url,body,form){const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),15000);let r,j;
+    try{r=await fetch(url,{method:'POST',signal:ac.signal,headers:{'Content-Type':form?'application/x-www-form-urlencoded':'application/json'},body:form?body:JSON.stringify(body)});j=await r.json().catch(()=>({}))}catch(e){throw{code:'auth/network-request-failed'}}finally{clearTimeout(tm)}
+    if(!r.ok){const m=String(j&&j.error&&j.error.message||'').split(/[ :]/)[0];throw{code:'auth/'+(ERR[m]||m.toLowerCase().replace(/_/g,'-')||'unknown'),status:r.status}}return j}
+  function set(d,anon){rt=d.refreshToken;tok=d.idToken;exp=Date.now()+(Number(d.expiresIn)||3600)*1000-120000;cur=mk(d.localId,d.email,anon);save();emit();return{user:cur}}
+  async function token(){if(tok&&Date.now()<exp)return tok;if(!rt)return null;
+    if(!refreshing)refreshing=(async()=>{try{const j=await post('https://securetoken.googleapis.com/v1/token?key='+encodeURIComponent(key),'grant_type=refresh_token&refresh_token='+encodeURIComponent(rt),true);tok=j.id_token;rt=j.refresh_token||rt;exp=Date.now()+(Number(j.expires_in)||3600)*1000-120000;save();return tok}
+      catch(e){if(e&&e.status===400&&/token-expired|user-not-found|invalid-refresh-token|user-disabled|invalid-grant-type/.test(e.code)){cur=null;rt=tok=null;save();emit()}throw e}finally{refreshing=null}})();
+    return refreshing}
+  function fromSdk(v){const t=v&&v.stsTokenManager;if(!v||!v.uid||!t||!t.refreshToken)return false;rt=t.refreshToken;tok=t.accessToken||null;exp=(Number(t.expirationTime)||0)-120000;cur=mk(v.uid,v.email,v.isAnonymous);save();return true}
+  const ready=(async()=>{
+    try{const o=JSON.parse(localStorage.getItem(K)||'null');if(o&&o.uid&&o.rt){rt=o.rt;tok=o.tok;exp=o.exp||0;cur=mk(o.uid,o.email,o.anon);return}}catch(e){}
+    try{if(fromSdk(JSON.parse(localStorage.getItem(SDK)||'null')))return}catch(e){}
+    try{if(!window.indexedDB)return;const v=await Promise.race([new Promise(ok=>{const rq=indexedDB.open('firebaseLocalStorageDb');rq.onerror=()=>ok(null);rq.onupgradeneeded=()=>{try{rq.transaction.abort()}catch(e){}};rq.onsuccess=()=>{const db=rq.result;try{const g=db.transaction('firebaseLocalStorage','readonly').objectStore('firebaseLocalStorage').get(SDK);g.onsuccess=()=>{db.close();ok(g.result&&g.result.value)};g.onerror=()=>{db.close();ok(null)}}catch(e){db.close();ok(null)}}}),new Promise(ok=>setTimeout(()=>ok(null),2500))]);fromSdk(v)}catch(e){}
+  })();
+  return{get currentUser(){return cur},
+    onAuthStateChanged(f){ls.push(f);let on=true;ready.then(()=>{if(on)try{f(cur)}catch(e){console.error(e)}});return()=>{on=false;const i=ls.indexOf(f);if(i>=0)ls.splice(i,1)}},
+    signInAnonymously:async()=>{await ready;return set(await post(IT+'signUp?key='+encodeURIComponent(key),{returnSecureToken:true}),true)},
+    signInWithEmailAndPassword:async(email,password)=>{await ready;return set(await post(IT+'signInWithPassword?key='+encodeURIComponent(key),{email,password,returnSecureToken:true}),false)},
+    createUserWithEmailAndPassword:async(email,password)=>{await ready;return set(await post(IT+'signUp?key='+encodeURIComponent(key),{email,password,returnSecureToken:true}),false)},
+    signOut:async()=>{cur=null;rt=tok=null;exp=0;save();emit()}};
+}
 async function initFb(){
   if(!P.fb||!P.fb.cfg||!P.fb.group)return false;
   try{
-    if(!window.firebase){const V='https://cdn.jsdelivr.net/npm/firebase@13.3.0/';await loadScript(V+'firebase-app-compat.js');await loadScript(V+'firebase-auth-compat.js')}
-    const app=firebase.apps&&firebase.apps.length?firebase.app():firebase.initializeApp(P.fb.cfg);const fs=restDb(P.fb.cfg.projectId);try{indexedDB&&indexedDB.deleteDatabase&&indexedDB.deleteDatabase('firestore/[DEFAULT]/'+P.fb.cfg.projectId+'/main')}catch(e){}
+    const fs=restDb(P.fb.cfg.projectId);try{indexedDB&&indexedDB.deleteDatabase&&indexedDB.deleteDatabase('firestore/[DEFAULT]/'+P.fb.cfg.projectId+'/main')}catch(e){}
     const g=String(P.fb.group).replace(/[^A-Za-z0-9_-]/g,'');mainRef=fs.doc('gruppi/'+g+'/club/main');sessCol=fs.collection('gruppi/'+g+'/sessioni');FB.rsvp=fs.collection('gruppi/'+g+'/rsvp',()=>VIEW==='gioco'&&allEv().length?30000:300000);FB.prop=fs.collection('gruppi/'+g+'/proposte',()=>VIEW==='gioco'?30000:300000);FB.prop.onSnapshot(qs=>{try{const t=today();PROP=qs.docs.map(d=>{const x=d.data()||{};return{id:d.id,date:String(x.date||''),time:String(x.time||''),type:x.type==='cash'?'cash':'tour',note:String(x.note||'').slice(0,80),by:String(x.by||''),uid:String(x.uid||'')}}).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x.date));if(FB.host)PROP.filter(x=>x.date<t).forEach(x=>FB.prop.doc(x.id).delete().catch(()=>{}));renderSafe()}catch(err){console.error(err)}});FB.on=true;
     FB.mem=fs.collection('gruppi/'+g+'/membri',()=>!memLoaded?4000:needWho()||VIEW==='club'||VIEW==='statistiche'?15000:120000);FB.memSub=FB.mem.onSnapshot(qs=>{try{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(x.uid)m[d.id]=x.uid});MEM=m;memLoaded=true;if(FB.host&&mainLoaded&&S.players.length)Object.keys(m).filter(k=>!S.players.some(p=>p.id===k)).forEach(k=>FB.mem.doc(k).delete().then(()=>{delete MEM[k]}).catch(()=>{}));renderSafe()}catch(err){console.error(err)}});
     FB.rsvp.onSnapshot(qs=>{try{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(!x.pid||(memLoaded&&MEM[x.pid]!==d.id))return;Object.entries(x.ans||{}).forEach(([ev,v])=>{(m[ev]=m[ev]||{})[x.pid]=v})});FBR=m;renderSafe()}catch(err){console.error(err)}},()=>{});
     subscribeRefs();
-    const auth=FB.auth=app.auth();
+    const auth=FB.auth=restAuth(P.fb.cfg);
     await new Promise(ok=>{const un=auth.onAuthStateChanged(u=>{un();ok(u)})});
     if(FB.login){const{email,pw,create}=FB.login;FB.login=null;try{if(auth.currentUser&&auth.currentUser.isAnonymous)await auth.signOut();if(create){try{await auth.createUserWithEmailAndPassword(email,pw)}catch(e){if(e&&e.code==='auth/email-already-in-use')await auth.signInWithEmailAndPassword(email,pw);else throw e}}else await auth.signInWithEmailAndPassword(email,pw)}catch(e){toast(authErr(e))}}
     if(!auth.currentUser){try{await auth.signInAnonymously()}catch(e){toast('Accesso anonimo non attivo: attivalo in Firebase → Authentication')}}
@@ -1365,7 +1393,7 @@ window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(VIEW
 window.addEventListener('storage',e=>{if(e.key==='tv-main'&&!mainRef){const n=norm(LS.get('tv-main'));if(n.rev>S.rev){S=n;renderSafe()}}});
 
 /* Gruppo predefinito: chi apre l'app (anche dall'icona in Home) entra subito nel gruppo, senza link */
-const APP_VER='29';
+const APP_VER='30';
 const HOME_FB={"cfg":{"apiKey":"AIzaSyCk9TJ2cyISI24b_Wz1C8AgE_VzbWuJxm4","authDomain":"poker-da-rick.firebaseapp.com","projectId":"poker-da-rick","storageBucket":"poker-da-rick.firebasestorage.app","messagingSenderId":"867018943757","appId":"1:867018943757:web:abd731d81390e694509444"},"group":"poker-da_rick"};
 if(!P.fb&&HOME_FB&&!P.noHome&&location.protocol!=='file:'){P.fb={cfg:HOME_FB.cfg,group:HOME_FB.group};LS.set('tv-prefs',P)}
 if(location.hash.startsWith('#join=')){try{const o=JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(6)))));if(o&&o.cfg&&o.group){P.fb={cfg:o.cfg,group:o.group};LS.set('tv-prefs',P);setTimeout(()=>toast('Collegato al gruppo '+o.group),800)}}catch(e){}try{history.replaceState(null,'',location.pathname+location.search)}catch(e){location.hash=''}}
