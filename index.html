@@ -1262,7 +1262,7 @@ const h0=location.hash.slice(1);if(VIEWS.includes(h0))VIEW=h0;
 render();
 setInterval(()=>tick(false),250);
 initDb();
-if(TOP&&'serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost')){navigator.serviceWorker.register('sw.js').then(r=>{r.update&&r.update();let reloaded=false;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(reloaded)return;reloaded=true;location.reload()})}).catch(()=>{})}
+if(TOP&&'serviceWorker' in navigator&&(location.protocol==='https:'||location.hostname==='localhost')){const hadSW=!!navigator.serviceWorker.controller;navigator.serviceWorker.register('sw.js').then(r=>{r.update&&r.update();let reloaded=!hadSW;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(reloaded)return;reloaded=true;location.reload()})}).catch(()=>{})}
 }
 </script>
 </body>
