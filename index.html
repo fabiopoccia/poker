@@ -367,27 +367,28 @@ const bySort=(a,b)=>String(b.date).localeCompare(String(a.date))||(b.t||0)-(a.t|
 SESS.sort(bySort);
 
 /* ---------- sync: online store when available, this device otherwise ---------- */
-let mainRef=null,sessCol=null,ro=false,syncSt='local',wT=null,writing=false,dirty=false,mainLoaded=false,migrate=false,BASE=null,resync=false,denyT=0;
+let SSUB=null,mainRef=null,sessCol=null,ro=false,syncSt='local',wT=null,writing=false,dirty=false,mainLoaded=false,migrate=false,BASE=null,resync=false,denyT=0;
 const PLAYKEYS=['live','rev','by','byPid','tpl','ctpl','structs','ledger'];
 const sameV=(a,b)=>JSON.stringify(a===undefined?null:a)===JSON.stringify(b===undefined?null:b);
 const diffKeys=(a,b)=>{const k=new Set(Object.keys(a||{}).concat(Object.keys(b||{})));return [...k].filter(x=>!sameV((a||{})[x],(b||{})[x]))};
 const SYNC={local:'Salvato sul dispositivo',wait:'Collegamento…',ok:'Sincronizzato',slow:'Offline · dati locali',err:'Sync non riuscita',ro:'Sola lettura'};
 function setSync(s){syncSt=s;const el=$('#sync');if(el)el.textContent=SYNC[s]||''}
 function commit(noRender,force){if(!force&&!canEdit()){const prev=norm(LS.get('tv-main')),bad=canPlay()?diffKeys(clone(S),prev).filter(k=>!PLAYKEYS.includes(k)):['x'];if(bad.length){S=prev;toast(canPlay()?'Questo può cambiarlo solo il banco':FB.on&&P.meOk&&!(FB.user&&memLoaded&&mainLoaded)?(fbReady(),'Un attimo, sto finendo il collegamento: riprova tra qualche secondo'):'Solo il banco può modificare: entra come banco nella scheda Club');render();return}if(FB.on&&!FB.host)S.byPid=P.me}S.rev=Math.max(Date.now(),(S.rev||0)+1);S.by=CID;LS.set('tv-main',S);queueWrite();if(!noRender)render()}
-function queueWrite(){if(!mainRef||ro||(FB.on&&!FB.host&&!canPlay()))return;dirty=true;clearTimeout(wT);wT=setTimeout(flush,600)}
+function queueWrite(){if(!mainRef||ro||(FB.on&&!FB.host&&!canPlay()))return;dirty=true;clearTimeout(wT);wT=setTimeout(flush,150)}
 async function flush(){if(writing||!dirty||!mainRef)return;writing=true;dirty=false;const snap=clone(S);try{if(BASE){let ks=diffKeys(snap,BASE);if(FB.on&&!FB.host){ks=ks.filter(k=>PLAYKEYS.includes(k));if(!ks.includes('byPid'))ks.push('byPid')}['rev','by'].forEach(k=>{if(!ks.includes(k))ks.push(k)});await mainRef.update(snap,ks)}else await mainRef.set(snap);BASE=snap;resync=true}catch(e){if(e&&e.code==='permission-denied'&&FB.on){dirty=true;setSync('err');if(!FB.host&&Date.now()-denyT>60000){denyT=Date.now();toast('Modifica non salvata online: il banco deve aggiornare le regole di sicurezza su Firebase')}setTimeout(flush,8000)}else if(e&&(e.code==='invalid_argument'||e.code==='permission-denied')){ro=true;setSync('ro')}else if(e&&(e.code==='unavailable'||e.code==='resource_exhausted')){dirty=true;setTimeout(flush,1500+Math.random()*1500)}}writing=false;if(dirty&&!ro)flush()}
-function putSess(s){if(sessCol&&!ro)sessCol.doc(s.id).set(clone(s)).catch(()=>toast('Salvataggio online non riuscito: la partita resta su questo dispositivo'))}
+function putSess(s){if(canEdit())S.sessRev=Date.now();if(sessCol&&!ro)sessCol.doc(s.id).set(clone(s)).catch(()=>toast('Salvataggio online non riuscito: la partita resta su questo dispositivo'))}
 function canEdit(){if(FB.on)return FB.user?FB.host:!!P.wasHost;if(FB.boot&&!FB.failed)return !!P.wasHost;return true}
 function canPlay(){if(canEdit())return true;return !!(FB.on&&FB.user&&memLoaded&&mainLoaded&&P.me&&MEM[P.me]===myUid()&&S.players.some(p=>p.id===P.me))}
 function addDebts(s){(s.res||[]).forEach(r=>(r.pays||[]).forEach(x=>{if(x.m==='Da pagare')S.ledger.push({id:uid(),pid:r.pid,name:r.name,amt:x.amt,what:x.lab+' · '+s.name,date:s.date,paid:null})}))}
 const openDebts=()=>S.ledger.filter(d=>!d.paid);
 function debtsHTML(){const od=openDebts();if(!od.length)return'';return `<div class="card"><h3>Conti aperti <span class="muted small">${esc(money(sum(od,'amt')))} in tutto</span></h3>${od.map(d=>`<div class="prow" style="grid-template-columns:minmax(0,1fr) auto auto"><span>${esc(pname(d.pid)||d.name)}<small>${esc(d.what)} · ${esc(fdate(d.date))}</small></span><b>${esc(money(d.amt))}</b>${canEdit()?`<button class="btn sm" data-a="debtPay" data-id="${esc(d.id)}">Saldato</button>`:'<span></span>'}</div>`).join('')}</div>`}
 function saveSession(s){if(!canPlay())return toast('Solo il banco può salvare le partite');if(FB.on&&!FB.host)s.byPid=P.me;addDebts(s);s.t=Date.now();SESS=SESS.filter(x=>x.id!==s.id);SESS.push(s);SESS.sort(bySort);LS.set('tv-sess',SESS);putSess(s)}
-function delSession(id){if(!canEdit())return toast('Solo il banco può modificare lo storico');SESS=SESS.filter(x=>x.id!==id);LS.set('tv-sess',SESS);if(sessCol&&!ro)sessCol.doc(id).delete().catch(()=>{})}
+function delSession(id){if(canEdit())S.sessRev=Date.now();if(!canEdit())return toast('Solo il banco può modificare lo storico');SESS=SESS.filter(x=>x.id!==id);LS.set('tv-sess',SESS);if(sessCol&&!ro)sessCol.doc(id).delete().catch(()=>{})}
 function onMain(snap){
   const fc=snap.metadata&&snap.metadata.fromCache;
   if(!snap.exists){if(!fc&&S.rev>0)queueWrite();return}
-  const d=snap.data()||{},r=Number(d.rev)||0,busy=dirty||writing;
+  const d=snap.data()||{},r=Number(d.rev)||0,busy=dirty||writing,sk=x=>(x&&x.live&&x.live.id||'')+'|'+(x&&x.sessRev||0),sk0=sk(S);
+  if(sk(d)!==sk0&&SSUB&&SSUB.now)setTimeout(SSUB.now,800);
   if(!busy&&(r>S.rev||(resync&&r===S.rev&&!fc)||(FB.on&&!FB.host&&!(P.wasHost&&!FB.user)&&r!==S.rev&&!fc))){resync=false;S=norm(clone(d));BASE=clone(d);LS.set('tv-main',S);if(FB.on&&FB.recheck)FB.recheck();renderSafe()}
   else if(r<S.rev&&!fc&&!busy&&!(snap.metadata&&snap.metadata.hasPendingWrites)){if(!BASE)BASE=clone(d);queueWrite()}
   else if(!busy&&!fc&&!BASE)BASE=clone(d);
@@ -457,7 +458,7 @@ function subscribeRefs(){
     const fc=snap.metadata&&snap.metadata.fromCache;
     if(!fc){clearTimeout(lt);subTry=0;if(ro&&canEdit()){ro=false;queueWrite()}if(!ro)setSync('ok')}
     onMain(snap);
-    if(!fc&&!mainLoaded){mainLoaded=true;migrate=!snap.exists;const subS=()=>sessCol.onSnapshot(q=>{try{onSess(q)}catch(err){console.error(err)}},()=>setTimeout(subS,8000));subS()}
+    if(!fc&&!mainLoaded){mainLoaded=true;migrate=!snap.exists;const subS=()=>{SSUB=sessCol.onSnapshot(q=>{try{onSess(q)}catch(err){console.error(err)}},()=>setTimeout(subS,8000))};subS()}
   }catch(err){console.error(err)}},e=>{clearTimeout(lt);setSync('err');console.warn('sync',e&&e.code);if(FB.on&&subTry<20){subTry++;setTimeout(subscribeRefs,Math.min(30000,4000*subTry))}});
 }
 /* Firestore via REST: sostituisce l'SDK Firestore (inaffidabile in alcuni browser) con letture periodiche */
@@ -472,15 +473,15 @@ function restDb(projectId){
   const vis=()=>document.visibilityState==='visible';
   function poller(fn,every){let stop=false,t=null;const run=async()=>{if(stop)return;try{await fn()}catch(e){}if(!stop)t=setTimeout(run,vis()?every():Math.max(60000,every()))};const now=()=>{clearTimeout(t);run()};document.addEventListener('visibilitychange',()=>{if(vis())now()});run();return{now,stop:()=>{stop=true;clearTimeout(t)}}}
   const meta={fromCache:false,hasPendingWrites:false};
-  function doc(path){return{path,
+  function doc(path,every){return{path,
     set:d=>req('PATCH',path,{fields:FV.to(d).mapValue.fields}),
     update:(d,keys)=>{const f=FV.to(d).mapValue.fields,o={};keys.forEach(k=>{if(k in f)o[k]=f[k]});return req('PATCH',path,{fields:o},'?'+keys.map(k=>'updateMask.fieldPaths='+encodeURIComponent(k)).join('&'))},
     create:d=>req('PATCH',path,{fields:FV.to(d).mapValue.fields},'?currentDocument.exists=false'),
     delete:()=>req('DELETE',path),
-    onSnapshot(next,err){let last=null,fails=0;const p=poller(async()=>{try{const j=await req('GET',path);fails=0;const k=j?j.updateTime:'none';if(k!==last){last=k;next({exists:!!j,id:path.split('/').pop(),data:()=>j?FV.fields(j.fields||{}):undefined,metadata:meta});if(doc.onChange)doc.onChange()}}catch(e){if(++fails===3&&err)err(e)}},()=>4000);return p.stop}}}
+    onSnapshot(next,err){let last=null,fails=0;const p=poller(async()=>{try{const j=await req('GET',path);fails=0;const k=j?j.updateTime:'none';if(k!==last){last=k;next({exists:!!j,id:path.split('/').pop(),data:()=>j?FV.fields(j.fields||{}):undefined,metadata:meta})}}catch(e){if(++fails===3&&err)err(e)}},every||(()=>4000));const st=p.stop;st.now=p.now;return st}}}
   function col(path,every){return{path,doc:id=>doc(path+'/'+id),
     onSnapshot(next){let last=null;const p=poller(async()=>{let docs=[],tok='';do{const j=await req('GET',path,null,'?pageSize=300'+(tok?'&pageToken='+encodeURIComponent(tok):''));if(!j)break;docs=docs.concat(j.documents||[]);tok=j.nextPageToken||''}while(tok);const k=docs.map(d=>d.name+d.updateTime).join('|');if(k!==last){last=k;const ds=docs.map(d=>({id:d.name.split('/').pop(),exists:true,data:()=>FV.fields(d.fields||{}),metadata:meta}));next({docs:ds,empty:!ds.length,size:ds.length,metadata:meta})}},every);col.pokes.push(p.now);const st=p.stop;st.now=p.now;return st}}}
-  col.pokes=[];doc.onChange=()=>col.pokes.forEach(f=>f());
+  col.pokes=[];
   return{doc,collection:(p,every)=>col(p,every||(()=>300000))};
 }
 /* Firebase Auth via REST: sostituisce l'SDK Auth, che nelle app aggiunte alla schermata Home di iPhone può restare bloccato */
@@ -516,7 +517,7 @@ async function initFb(){
   if(!P.fb||!P.fb.cfg||!P.fb.group)return false;
   try{
     const fs=restDb(P.fb.cfg.projectId);try{indexedDB&&indexedDB.deleteDatabase&&indexedDB.deleteDatabase('firestore/[DEFAULT]/'+P.fb.cfg.projectId+'/main')}catch(e){}
-    const g=String(P.fb.group).replace(/[^A-Za-z0-9_-]/g,'');mainRef=fs.doc('gruppi/'+g+'/club/main');sessCol=fs.collection('gruppi/'+g+'/sessioni');FB.rsvp=fs.collection('gruppi/'+g+'/rsvp',()=>VIEW==='gioco'&&allEv().length?30000:300000);FB.prop=fs.collection('gruppi/'+g+'/proposte',()=>VIEW==='gioco'?30000:300000);FB.prop.onSnapshot(qs=>{try{const t=today();PROP=qs.docs.map(d=>{const x=d.data()||{};return{id:d.id,date:String(x.date||''),time:String(x.time||''),type:x.type==='cash'?'cash':'tour',note:String(x.note||'').slice(0,80),by:String(x.by||''),uid:String(x.uid||'')}}).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x.date));if(FB.host)PROP.filter(x=>x.date<t).forEach(x=>FB.prop.doc(x.id).delete().catch(()=>{}));renderSafe()}catch(err){console.error(err)}});FB.on=true;
+    const g=String(P.fb.group).replace(/[^A-Za-z0-9_-]/g,'');mainRef=fs.doc('gruppi/'+g+'/club/main',()=>VIEW==='gioco'?1500:10000);sessCol=fs.collection('gruppi/'+g+'/sessioni');FB.rsvp=fs.collection('gruppi/'+g+'/rsvp',()=>VIEW==='gioco'&&allEv().length?30000:300000);FB.prop=fs.collection('gruppi/'+g+'/proposte',()=>VIEW==='gioco'?30000:300000);FB.prop.onSnapshot(qs=>{try{const t=today();PROP=qs.docs.map(d=>{const x=d.data()||{};return{id:d.id,date:String(x.date||''),time:String(x.time||''),type:x.type==='cash'?'cash':'tour',note:String(x.note||'').slice(0,80),by:String(x.by||''),uid:String(x.uid||'')}}).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x.date));if(FB.host)PROP.filter(x=>x.date<t).forEach(x=>FB.prop.doc(x.id).delete().catch(()=>{}));renderSafe()}catch(err){console.error(err)}});FB.on=true;
     FB.mem=fs.collection('gruppi/'+g+'/membri',()=>!memLoaded?4000:needWho()||VIEW==='club'||VIEW==='statistiche'?15000:120000);FB.memSub=FB.mem.onSnapshot(qs=>{try{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(x.uid)m[d.id]=x.uid});MEM=m;memLoaded=true;if(FB.host&&mainLoaded&&S.players.length)Object.keys(m).filter(k=>!S.players.some(p=>p.id===k)).forEach(k=>FB.mem.doc(k).delete().then(()=>{delete MEM[k]}).catch(()=>{}));renderSafe()}catch(err){console.error(err)}});
     FB.rsvp.onSnapshot(qs=>{try{const m={};qs.docs.forEach(d=>{const x=d.data()||{};if(!x.pid||(memLoaded&&MEM[x.pid]!==d.id))return;Object.entries(x.ans||{}).forEach(([ev,v])=>{(m[ev]=m[ev]||{})[x.pid]=v})});FBR=m;renderSafe()}catch(err){console.error(err)}},()=>{});
     subscribeRefs();
@@ -637,7 +638,7 @@ const fld=(label,key,val,type='text',extra='')=>`<label class="f"><span>${label}
 const nfld=(label,key,val,extra='')=>fld(label,key,val,'text','inputmode="decimal" '+extra);
 const getPath=(o,p)=>p.split('.').reduce((a,k)=>a==null?a:a[k],o);
 function setPath(o,p,v){const ks=p.split('.'),last=ks.pop();const t=ks.reduce((a,k)=>a[k]=a[k]||{},o);t[last]=v}
-function go(v){if(!VIEWS.includes(v))v='gioco';VIEW=v;if((v==='club'||v==='statistiche')&&FB.memSub&&FB.memSub.now)FB.memSub.now();render();window.scrollTo(0,0);try{if(location.hash.slice(1)!==v)location.hash=v}catch(e){}}
+function go(v){if(!VIEWS.includes(v))v='gioco';VIEW=v;if(v==='gioco'&&unsubM&&unsubM.now)unsubM.now();if((v==='club'||v==='statistiche')&&FB.memSub&&FB.memSub.now)FB.memSub.now();render();window.scrollTo(0,0);try{if(location.hash.slice(1)!==v)location.hash=v}catch(e){}}
 const ED=src=>src==='T'?TMP:D;
 const redraw=src=>src==='T'?TMP.redraw():render();
 
@@ -1410,7 +1411,7 @@ window.addEventListener('hashchange',()=>{const v=location.hash.slice(1);if(VIEW
 window.addEventListener('storage',e=>{if(e.key==='tv-main'&&!mainRef){const n=norm(LS.get('tv-main'));if(n.rev>S.rev){S=n;renderSafe()}}});
 
 /* Gruppo predefinito: chi apre l'app (anche dall'icona in Home) entra subito nel gruppo, senza link */
-const APP_VER='34';
+const APP_VER='35';
 const HOME_FB={"cfg":{"apiKey":"AIzaSyCk9TJ2cyISI24b_Wz1C8AgE_VzbWuJxm4","authDomain":"poker-da-rick.firebaseapp.com","projectId":"poker-da-rick","storageBucket":"poker-da-rick.firebasestorage.app","messagingSenderId":"867018943757","appId":"1:867018943757:web:abd731d81390e694509444"},"group":"poker-da_rick"};
 if(!P.fb&&HOME_FB&&!P.noHome&&location.protocol!=='file:'){P.fb={cfg:HOME_FB.cfg,group:HOME_FB.group};LS.set('tv-prefs',P)}
 if(location.hash.startsWith('#join=')){try{const o=JSON.parse(decodeURIComponent(escape(atob(location.hash.slice(6)))));if(o&&o.cfg&&o.group){P.fb={cfg:o.cfg,group:o.group};LS.set('tv-prefs',P);setTimeout(()=>toast('Collegato al gruppo '+o.group),800)}}catch(e){}try{history.replaceState(null,'',location.pathname+location.search)}catch(e){location.hash=''}}
